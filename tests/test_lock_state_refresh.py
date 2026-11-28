@@ -2,7 +2,7 @@ import asyncio
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from app.ha import HAClient
+from app.ha import HAClient, HAError
 from app.web import create_app, dashboard_rows
 from test_sync import syncer, run
 
@@ -54,3 +54,31 @@ def test_targeted_ha_read_is_get_only(status,data,expected):
     ha=HAClient('http://ha','t',http=httpx.AsyncClient(base_url='http://ha',transport=httpx.MockTransport(handle)))
     assert run(ha.lock_state('lock.test'))==expected
     assert calls==[('GET','/api/states/lock.test')]
+
+
+@pytest.mark.parametrize("outcome", ["recovered", "still unavailable", "missing response"])
+def test_schlage_code_read_retries_entity_match_error(monkeypatch, outcome):
+    entity = "lock.test"
+    calls = []
+
+    async def skip_delay(seconds):
+        assert seconds == 2
+
+    def handle(request):
+        calls.append((request.method, request.url.path))
+        if len(calls) == 1 or outcome == "still unavailable":
+            return httpx.Response(500, json={"message": "Service call requested response data but did not match any entities"})
+        response = {entity: {}} if outcome == "recovered" else {}
+        return httpx.Response(200, json={"service_response": response})
+
+    monkeypatch.setattr("app.ha.asyncio.sleep", skip_delay)
+    ha = HAClient("http://ha", "t", http=httpx.AsyncClient(
+        base_url="http://ha", transport=httpx.MockTransport(handle),
+    ))
+    if outcome == "recovered":
+        assert run(ha.get_codes(entity)) == {}
+    else:
+        expected = "did not match any entities" if outcome == "still unavailable" else "no code data"
+        with pytest.raises(HAError, match=expected):
+            run(ha.get_codes(entity))
+    assert calls == [("POST", "/api/services/schlage/get_codes")] * 2
