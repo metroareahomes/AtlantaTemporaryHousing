@@ -206,6 +206,10 @@ class HostawayClient:
         # A booking created in the window may have a future arrival/departure.
         return await self._paged("/reservations", {"departureStartDate": departing_from})
 
+    async def recent_direct_reservations(self, created_from: str) -> list[dict[str, Any]]:
+        return await self._paged("/reservations", {"dateType": "creation", "startDate": created_from,
+                                                  "latestActivityStart": created_from})
+
     async def reservations(self, departing_from: str) -> list[dict[str, Any]]:
         """All reservations that depart on or after the given date (YYYY-MM-DD)."""
         return await self._paged("/reservations", {"departureStartDate": departing_from, "includeResources": 1})

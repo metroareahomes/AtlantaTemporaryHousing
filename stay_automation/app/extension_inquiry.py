@@ -21,6 +21,34 @@ WEBSITE_ACKNOWLEDGMENT = (
 )
 
 
+def website_inquiry(raw):
+    return (raw.get("status") == "inquiry" and str(raw.get("channelId")) == "2000"
+            and WEBSITE_SOURCE.fullmatch(str(raw.get("source", ""))) is not None)
+
+
+def fresh_inquiry(raw, now):
+    try:
+        created = datetime.fromisoformat(raw.get("insertedOn") or raw.get("reservationDate"))
+    except (ValueError, TypeError):
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return timedelta(0) <= now - created <= INQUIRY_WINDOW
+
+
+async def discover_website_inquiries(syncer):
+    if not syncer.settings.extension_ai_api_key:
+        return
+    if not any(live_property(syncer.db, listing, owner) for owner in OWNERS
+               for listing in selected_properties(syncer.db, owner)):
+        return
+    now = syncer.now()
+    since = (now.astimezone(timezone.utc) - timedelta(days=1)).date().isoformat()
+    for raw in await syncer.hostaway.recent_direct_reservations(since):
+        if website_inquiry(raw) and fresh_inquiry(raw, now):
+            queue_inquiry(syncer, raw, raw.get("id"))
+
+
 def enabled_owner(syncer, listing):
     if getattr(syncer.settings, "extension_ai_api_key", None):
         return next((owner for owner in OWNERS if listing in selected_properties(syncer.db, owner)
@@ -39,7 +67,8 @@ def queue_inquiry(syncer, reservation, reservation_id):
     if reservation.get("status") not in INQUIRY_STATUSES:
         return
     listing = str(reservation.get("listingMapId"))
-    if (not listing.isascii() or not listing.isdecimal()
+    if (not str(reservation_id).isascii() or not str(reservation_id).isdecimal()
+            or not listing.isascii() or not listing.isdecimal()
             or str(reservation.get("id")) != str(reservation_id)
             or str(reservation.get("accountId")) != str(syncer.settings.hostaway_account_id)):
         return log_inquiry(syncer.db, reservation_id, "Hostaway inquiry identity could not be verified.")
@@ -65,15 +94,9 @@ async def prepare_inquiry(syncer, item, client):
             or str(raw.get("accountId")) != str(account) or str(raw.get("listingMapId")) != str(listing)):
         return skip("The reservation status or identity changed before review.")
     now = syncer.now()
-    website = (status == "inquiry" and str(raw.get("channelId")) == "2000"
-               and WEBSITE_SOURCE.fullmatch(str(raw.get("source", ""))) is not None)
-    if website:
-        # A later update to an older inquiry (including approval) must not count as a new request.
-        created = datetime.fromisoformat(raw.get("insertedOn") or raw["reservationDate"])
-        if created.tzinfo is None:
-            created = created.replace(tzinfo=timezone.utc)
-        if not timedelta(0) <= now - created <= INQUIRY_WINDOW:
-            return skip("The website inquiry timestamp is outside the new-inquiry window.")
+    website = website_inquiry(raw)
+    if website and not fresh_inquiry(raw, now):
+        return skip("The website inquiry timestamp is outside the new-inquiry window.")
     arrival, departure = (date.fromisoformat(raw[key]) for key in ("arrivalDate", "departureDate"))
     if not now.date() <= arrival < departure:
         return skip("The requested dates are invalid or the arrival date is in the past.")
