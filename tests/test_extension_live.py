@@ -151,6 +151,29 @@ def test_website_inquiry_without_incoming_message(syncer, monkeypatch, source, a
         assert sent[-1][2] == extension_inquiry.WEBSITE_ACKNOWLEDGMENT
 
 
+def test_website_poll_recovers_fresh_inquiry_without_webhook(syncer):
+    from app import extension_inquiry
+
+    now = datetime(2026, 11, 29, 0, 2, tzinfo=timezone.utc)
+    syncer.now = lambda: now
+    syncer.settings = SimpleNamespace(extension_ai_api_key="test", hostaway_account_id="22")
+    syncer.db.execute("INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES(101,'Home','Kurt')")
+    syncer.db.set_setting("extension_live_properties", "[101]")
+    raw = {"id": 23, "accountId": 22, "listingMapId": 101, "status": "inquiry", "channelId": 2000,
+           "source": "ATH web 00000000-0000-4000-8000-000000000001",
+           "insertedOn": "2026-11-28 23:59:00"}
+
+    async def recent(since):
+        assert since == "2026-11-28"
+        return [raw, dict(raw, id=24, insertedOn="2026-11-28 23:45:00"),
+                dict(raw, id=25, source="manual"), dict(raw, id=26, accountId=99)]
+
+    syncer.hostaway = SimpleNamespace(recent_direct_reservations=recent)
+    for _ in range(2):
+        run(extension_inquiry.discover_website_inquiries(syncer))
+    assert syncer.db.query("SELECT id FROM extension_live_inquiries") == [{"id": 23}]
+
+
 def test_verified_turnover_survives_failed_extension_review():
     checkout = date(2026, 12, 1)
     row = {"id": 17, "departure_date": checkout.isoformat(),

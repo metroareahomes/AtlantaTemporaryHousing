@@ -13,7 +13,7 @@ from .config import load_settings
 from .db import DB
 from .ha import HAClient
 from .extension_followup import preview_followups
-from .extension_inquiry import run_inquiries
+from .extension_inquiry import discover_website_inquiries, run_inquiries
 from .extension_live import run_extension_live
 from .hostaway import HostawayClient
 from .holiday_calendar import reconcile_holidays
@@ -125,6 +125,7 @@ def build():
             every(0.25, "thursday_special", pricing.tick_thursday_schedule, db),
             every(0.25, "monday_special", lambda: pricing.tick_thursday_schedule(weekday=0), db),
             every(1, "extension_pricing", syncer.extension_pricing.tick, db),
+            every(2, "website_inquiries", lambda: discover_website_inquiries(syncer), db),
             every(0.25, "extension_inquiries", lambda: run_inquiries(syncer), db),
             every(30, "extension_live", lambda: run_extension_live(syncer), db),
             every(30, "extension_live_mike", lambda: run_extension_live(syncer, owner="Mike"), db),
