@@ -1,4 +1,5 @@
 """Home Assistant REST client (Supervisor proxy inside the add-on, direct URL locally)."""
+import asyncio
 import json
 import re
 from collections.abc import Callable
@@ -175,12 +176,20 @@ class HAClient:
 
     async def get_codes(self, entity_id: str) -> dict[str, str]:
         """Access codes in the lock as {name: code}."""
-        body = await self._post(
-            "/api/services/schlage/get_codes?return_response",
-            {"entity_id": entity_id},
-            timeout=SCHLAGE_TIMEOUT,
-        )
-        codes = (body or {}).get("service_response", {}).get(entity_id, {})
+        path = "/api/services/schlage/get_codes?return_response"
+        payload = {"entity_id": entity_id}
+        try:
+            body = await self._post(path, payload, timeout=SCHLAGE_TIMEOUT)
+        except HAError as exc:
+            if "HTTP 500" not in str(exc) or "did not match any entities" not in str(exc):
+                raise
+            # HA can briefly drop the entity from service dispatch. Retry the read only.
+            await asyncio.sleep(2)
+            body = await self._post(path, payload, timeout=SCHLAGE_TIMEOUT)
+        response = body.get("service_response") if isinstance(body, dict) else None
+        codes = response.get(entity_id) if isinstance(response, dict) else None
+        if not isinstance(codes, dict):
+            raise HAError(f"Schlage returned no code data for {entity_id}")
         return {c["name"]: c["code"] for c in codes.values()}
 
     async def add_code(self, entity_id: str, name: str, code: str) -> None:
