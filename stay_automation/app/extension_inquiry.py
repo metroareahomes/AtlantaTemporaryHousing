@@ -63,16 +63,28 @@ def log_inquiry(db, rid, detail, *, kind="skipped", level="info"):
     db.log(f"extension.inquiry_{kind}", f"Inquiry {rid}: {detail}", level=level, reservation_id=rid)
 
 
+def inquiry_identity_error(raw, reservation_id, account_id, listing_id=None):
+    rid = str(reservation_id)
+    if not rid.isascii() or not rid.isdecimal() or int(rid) <= 0 or str(raw.get("id")) != rid:
+        return "Hostaway returned a missing or mismatched inquiry reservation ID."
+    listing = str(raw.get("listingMapId"))
+    if (not listing.isascii() or not listing.isdecimal() or int(listing) <= 0
+            or (listing_id is not None and listing != str(listing_id))):
+        return "Hostaway returned a missing or mismatched inquiry listing ID."
+    # The reservation comes from the authenticated API. Before sending, the
+    # conversation lookup independently requires the exact account, listing, and reservation.
+    if raw.get("accountId") is not None and str(raw["accountId"]) != str(account_id):
+        return "Hostaway returned a different account ID for the inquiry."
+    return None
+
+
 def queue_inquiry(syncer, reservation, reservation_id):
     if reservation.get("status") not in INQUIRY_STATUSES:
         return
-    listing = str(reservation.get("listingMapId"))
-    if (not str(reservation_id).isascii() or not str(reservation_id).isdecimal()
-            or not listing.isascii() or not listing.isdecimal()
-            or str(reservation.get("id")) != str(reservation_id)
-            or str(reservation.get("accountId")) != str(syncer.settings.hostaway_account_id)):
-        return log_inquiry(syncer.db, reservation_id, "Hostaway inquiry identity could not be verified.")
-    listing_id = int(listing)
+    error = inquiry_identity_error(reservation, reservation_id, syncer.settings.hostaway_account_id)
+    if error:
+        return log_inquiry(syncer.db, reservation_id, error)
+    listing_id = int(reservation["listingMapId"])
     if not enabled(syncer, listing_id):
         return log_inquiry(syncer.db, reservation_id, "Inquiry messaging is disabled for this listing.")
     queued = syncer.db.one("INSERT OR IGNORE INTO extension_live_inquiries(id,listing_id,received_at) "
@@ -90,9 +102,11 @@ async def prepare_inquiry(syncer, item, client):
     raw = await hostaway.reservation(rid)
     account = syncer.settings.hostaway_account_id
     status = raw.get("status")
-    if (status not in INQUIRY_STATUSES or str(raw.get("id")) != str(rid)
-            or str(raw.get("accountId")) != str(account) or str(raw.get("listingMapId")) != str(listing)):
-        return skip("The reservation status or identity changed before review.")
+    if status not in INQUIRY_STATUSES:
+        return skip("The reservation status changed before review.")
+    error = inquiry_identity_error(raw, rid, account, listing)
+    if error:
+        return skip(error)
     now = syncer.now()
     website = website_inquiry(raw)
     if website and not fresh_inquiry(raw, now):
