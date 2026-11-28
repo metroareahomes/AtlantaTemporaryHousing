@@ -115,7 +115,7 @@ WAITING_FOR_GUEST = (
 
 def simulate_inquiry(row, arrival, departure, *, guest_reply="", guest_checkout=None,
                      update_after=None, as_of=None, inquiry_deadline=None,
-                     acknowledged=False, reminder_sent=False):
+                     acknowledged=False, reminder_sent=False, checkout_confirmation_pending=False):
     if departure <= arrival:
         raise ValueError("Inquiry checkout must be after arrival.")
     checkout = date.fromisoformat(row["departure_date"])
@@ -131,6 +131,7 @@ def simulate_inquiry(row, arrival, departure, *, guest_reply="", guest_checkout=
     if row.get("short_stay") and tentative_end and (
             arrival >= tentative_end or departure <= checkout):
         inquiry_message = None
+        checkout_confirmation_pending = False
     calendar = "Keep the proposed holds. Recheck availability and turnover once checkout plans are known."
     if guest_reply == "booked_checkout" or guest_reply == "new_checkout":
         final_checkout = guest_checkout if guest_reply == "new_checkout" else checkout
@@ -194,7 +195,7 @@ def simulate_inquiry(row, arrival, departure, *, guest_reply="", guest_checkout=
             else "Confirm the current guest’s plans and check the full calendar before offering these dates."
         )
         waiting_for_guest = guest_reply in ("undecided", "clarify") or (
-            not replied and bool(inquiry_message)
+            not replied and (bool(inquiry_message) or checkout_confirmation_pending)
         )
         inquirer_message = WAITING_FOR_GUEST if waiting_for_guest else (
             "Thanks for your inquiry! We’re checking availability for your dates and will follow up once we can confirm."
@@ -300,18 +301,19 @@ async def review_reservation(syncer, client, row):
         }.get(status, "Review the requested dates and current guest’s plans internally.")
         if (status not in ("declined", "booked", "confirmed", "requested")
                 and (end is None or (row["short_stay"] and status == "considering"))
-                and contact_for_extension
-                and result.get("inquiry_checkin_appropriate") is True
-                and result.get("host_followed_up") is False
-                and result.get("update_promised") is False):
-            row["inquiry_action"] = (
-                "If the inquiry overlaps dates the current guest may need, confirm their plans before responding."
-            )
-            row["inquiry_message"] = (
-                f"Hi, we’re checking availability for dates after your scheduled checkout on "
-                f"{checkout:%B} {checkout.day}. Could you confirm whether you’re still planning "
-                "to check out that day? Thank you!"
-            )
+                and contact_for_extension):
+            if result.get("host_followed_up") is True:
+                row["inquiry_followup_pending"] = True
+            if (result.get("inquiry_checkin_appropriate") is True
+                    and result.get("host_followed_up") is False and result.get("update_promised") is False):
+                row["inquiry_action"] = (
+                    "If the inquiry overlaps dates the current guest may need, confirm their plans before responding."
+                )
+                row["inquiry_message"] = (
+                    f"Hi, we’re checking availability for dates after your scheduled checkout on "
+                    f"{checkout:%B} {checkout.day}. Could you confirm whether you’re still planning "
+                    "to check out that day? Thank you!"
+                )
     if status == "declined":
         row["next_action"] = (
             "Keep the booked checkout. Release any extension-only hold for nights the guest no longer needs. "
@@ -346,6 +348,8 @@ async def review_reservation(syncer, client, row):
         row["firm_hold_end"] = end
     if minimum_only:
         row["projected_turnover"] = []
+        if result.get("host_followed_up") is True:
+            row["inquiry_followup_pending"] = True
         if (result.get("inquiry_checkin_appropriate") is True
                 and result.get("host_followed_up") is False and result.get("update_promised") is False):
             row["inquiry_message"] = (

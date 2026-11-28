@@ -1,6 +1,8 @@
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
+
+import pytest
 
 from app.extension_live import calendar_plan, turnover_override, update_holds
 from test_sync import run, syncer
@@ -67,7 +69,7 @@ def test_live_inquiry_is_scoped_and_sends_once(syncer, monkeypatch):
     sent = []
 
     async def prepare(*args):
-        return {"id": 17, "departure_date": "2026-12-01"}, 31, 32, "Could you confirm your checkout date?"
+        return {"id": 17, "departure_date": "2026-12-01"}, 31, 32, "Could you confirm your checkout date?", False
 
     async def send(thread, body):
         sent.append((thread, body))
@@ -84,6 +86,67 @@ def test_live_inquiry_is_scoped_and_sends_once(syncer, monkeypatch):
     extension_inquiry.queue_inquiry(syncer, raw, 23)
     run(extension_inquiry.run_inquiries(syncer))
     assert sent == [(31, "Could you confirm your checkout date?"), (32, extension_inquiry.WAITING_FOR_GUEST)]
+
+
+@pytest.mark.parametrize(("source", "age", "already_replied", "already_asked", "expected_routes"), [
+    ("website", 0, False, False, [(17, "channel"), (23, "email")]),
+    ("website", 0, False, True, [(23, "email")]),
+    ("website", 0, True, False, []),
+    ("website", 11, False, False, []),
+    ("other", 0, False, False, []),
+])
+def test_website_inquiry_without_incoming_message(syncer, monkeypatch, source, age, already_replied,
+                                                 already_asked, expected_routes):
+    from app import extension_inquiry
+
+    monkeypatch.delenv("ALL_PROXY", raising=False)
+    monkeypatch.delenv("all_proxy", raising=False)
+    now = datetime(2026, 11, 28, 19, tzinfo=timezone.utc)
+    syncer.now = lambda: now
+    syncer.settings = SimpleNamespace(extension_ai_api_key="test", hostaway_account_id="22")
+    syncer.db.execute("INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES(101,'Home','Kurt')")
+    syncer.db.set_setting("extension_live_properties", "[101]")
+    syncer.db.execute(
+        "INSERT INTO reservations(id,listing_id,arrival_date,departure_date,check_in_at,check_out_at,active,status,updated_at) "
+        "VALUES(17,101,'2026-11-22','2026-11-29','2026-11-22T20:00:00+00:00','2026-11-29T15:00:00+00:00',1,'new',?)",
+        (now.isoformat(),),
+    )
+    sent = []
+    raw = {"id": 23, "accountId": 22, "listingMapId": 101, "status": "inquiry", "channelId": 2000,
+           "source": "ATH web 00000000-0000-4000-8000-000000000001" if source == "website" else "manual",
+           "insertedOn": (now - timedelta(minutes=age)).isoformat(),
+           "arrivalDate": "2026-12-01", "departureDate": "2026-12-31"}
+
+    async def review(_syncer, _client, guest):
+        guest["booked_turnover"] = [date(2026, 11, 29)]
+        if already_asked:
+            guest["inquiry_followup_pending"] = True
+        else:
+            guest["inquiry_message"] = "Could you confirm your checkout date?"
+
+    async def reservation(_rid):
+        return raw
+
+    async def messages(rid):
+        return ([{"id": 1, "reservationId": rid, "accountId": 22, "body": "APPROVED",
+                  "isIncoming": 0, "insertedOn": now.isoformat()}] if already_replied else [])
+
+    async def conversation(rid, _listing):
+        return rid
+
+    async def send(thread, body, *, communication_type="channel"):
+        sent.append((thread, communication_type, body))
+
+    monkeypatch.setattr(extension_inquiry, "review_reservation", review)
+    syncer.hostaway = SimpleNamespace(reservation=reservation, guest_messages=messages,
+                                       extension_conversation=conversation, send_extension_message=send)
+    for _ in range(2):
+        extension_inquiry.queue_inquiry(syncer, raw, raw["id"])
+        run(extension_inquiry.run_inquiries(syncer))
+
+    assert [(thread, mode) for thread, mode, _ in sent] == expected_routes
+    if expected_routes:
+        assert sent[-1][2] == extension_inquiry.WEBSITE_ACKNOWLEDGMENT
 
 
 def test_verified_turnover_survives_failed_extension_review():

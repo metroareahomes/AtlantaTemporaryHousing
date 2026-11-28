@@ -285,9 +285,10 @@ class HostawayClient:
             raise HostawayError("Could not uniquely identify the guest’s conversation")
         return int(matches[0]["id"])
 
-    async def send_extension_message(self, conversation_id: int, body: str) -> None:
+    async def send_extension_message(self, conversation_id: int, body: str,
+                                     *, communication_type: str = "channel") -> None:
         await self._request("POST", f"/conversations/{conversation_id}/messages",
-                            json={"body": body, "communicationType": "channel"}, retry_transient=False)
+                            json={"body": body, "communicationType": communication_type}, retry_transient=False)
 
     async def send_extension_checkin(self, reservation_id: int, body: str) -> None:
         await self.send_extension_message(await self.extension_conversation(reservation_id), body)

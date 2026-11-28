@@ -1,3 +1,7 @@
+## 0.6.92
+
+- Review new Atlanta Temporary Housing website inquiries even when the Hostaway inbox thread has no incoming message. Acknowledge qualifying inquiries in Hostaway so the concierge can see when checkout confirmation is pending.
+
 ## 0.6.91
 
 - Explain inquiry triggers, checkout check-ins, calendar holds, and activity logs on both Who’s extending? pages.
