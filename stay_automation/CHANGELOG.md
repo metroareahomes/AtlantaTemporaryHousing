@@ -1,3 +1,7 @@
+## 0.6.93
+
+- Accept Hostaway inquiry listing IDs returned as text, use saved turnover rules in live inquiry review, and log the outcome under the inquiry ID.
+
 ## 0.6.92
 
 - Review new Atlanta Temporary Housing website inquiries even when the Hostaway inbox thread has no incoming message. Acknowledge qualifying inquiries in Hostaway so the concierge can see when checkout confirmation is pending.
