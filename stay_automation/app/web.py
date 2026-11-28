@@ -319,6 +319,7 @@ def dashboard_rows(syncer: Syncer, query: str = "", *, owner: str = "") -> list[
                 problems.append({
                     "text": f"{lock['name']}: {error or 'check failed'}, tried {lock['fail_count']}x",
                     "action": "check_lock",
+                    "retry_removal_lock": lock["id"] if ", still has " in f", {error}" else None,
                 })
             if lock["battery"] is not None and lock["battery"] < battery_limit:
                 problems.append({"text": f"{lock['name']}: battery {lock['battery']}%", "action": ""})
@@ -964,6 +965,24 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
             notice = "Codes checked; current lock state could not be confirmed. Previous availability retained."
         else:
             notice = "Lock state and codes checked"
+        return _done(_board_back(show, sort, q, owner=owner), notice)
+
+    @app.post("/lock-retry-removal")
+    async def lock_retry_removal(property_id: int = Form(...), lock_id: int = Form(...),
+                                 show: str = Form("attention"), sort: str = Form("attention"),
+                                 q: str = Form(""), owner: str = Form("")):
+        queued = db.one(
+            "UPDATE locks SET next_check_at = NULL WHERE id = ? AND property_id = ? "
+            "AND state <> 'unavailable' AND fail_count > 0 "
+            "AND instr(', ' || last_error, ', still has ') > 0 "
+            "AND EXISTS (SELECT 1 FROM properties WHERE id = locks.property_id "
+            "AND active = 1 AND lock_automation = 1) RETURNING id",
+            (lock_id, property_id),
+        )
+        if queued:
+            notice = "Code removal queued for the next lock check."
+        else:
+            notice = "No pending code removal could be queued for this lock."
         return _done(_board_back(show, sort, q, owner=owner), notice)
 
     previews = {owner: {"rows": [], "running": False, "completed": 0, "total": 0}

@@ -7,6 +7,26 @@ from app.web import create_app, dashboard_rows
 from test_sync import syncer, run
 
 
+@pytest.mark.parametrize("error,queued", [("still has HA-Former Guest", True), ("missing HA-BACKUP", False)])
+def test_retry_removal_button_queues_only_its_lock(syncer, error, queued):
+    run(syncer.import_listings())
+    run(syncer.discover_locks())
+    lock = syncer.db.one("SELECT * FROM locks WHERE entity_id='lock.124_maple'")
+    syncer.db.execute("UPDATE properties SET lock_automation=1 WHERE id=?", (lock["property_id"],))
+    syncer.db.execute("UPDATE locks SET next_check_at='2099-01-01'")
+    syncer.db.execute("UPDATE locks SET fail_count=1, last_error=? WHERE id=?", (error, lock["id"]))
+
+    client = TestClient(create_app(syncer))
+    assert ("Retry code removal" in client.get("/").text) is queued
+    response = client.post("/lock-retry-removal", data={
+        "property_id": lock["property_id"], "lock_id": lock["id"],
+    }, follow_redirects=False)
+    assert response.status_code == 303
+    assert ("Code+removal+queued" in response.headers["location"]) is queued
+    targets = syncer.db.query("SELECT id FROM locks WHERE next_check_at IS NULL")
+    assert targets == ([{"id": lock["id"]}] if queued else [])
+
+
 @pytest.mark.parametrize('state,offline', [('locked',False),('unlocked',False),('unavailable',True),('unknown',True),(None,True)])
 def test_check_lock_refreshes_only_target_availability(syncer,state,offline):
     run(syncer.import_listings()); run(syncer.discover_locks())

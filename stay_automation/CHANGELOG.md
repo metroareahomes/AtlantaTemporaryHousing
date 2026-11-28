@@ -1,3 +1,7 @@
+## 0.6.89
+
+- Add a Retry code removal button to lock warnings about codes that still need to be removed.
+
 ## 0.6.88
 
 - Clear a stale initial code-read warning after a successful manual read. Queue code changes that still need verification for the next lock check.
