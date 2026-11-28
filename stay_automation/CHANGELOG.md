@@ -1,3 +1,7 @@
+## 0.6.88
+
+- Clear a stale initial code-read warning after a successful manual read. Queue code changes that still need verification for the next lock check.
+
 ## 0.6.87
 
 - Retry a Schlage code read when Home Assistant temporarily fails to match the lock. Keep verification active if the retry also fails.

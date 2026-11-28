@@ -941,6 +941,18 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
             states_checked = states_checked and state_checked
             codes_checked = codes_checked and code_checked
             if code_checked:
+                # A fresh read resolves an old initial-read error. If the failure
+                # followed writes, ask the worker to verify the desired codes.
+                db.execute(
+                    "UPDATE locks SET next_check_at = NULL, "
+                    "fail_count = CASE WHEN last_error LIKE 'could not read the lock (%' "
+                    "THEN 0 ELSE fail_count END, "
+                    "last_error = CASE WHEN last_error LIKE 'could not read the lock (%' "
+                    "THEN NULL ELSE last_error END "
+                    "WHERE id = ? AND last_error = ? AND next_check_at IS ? "
+                    "AND last_error LIKE 'could not read the lock%'",
+                    (lock["id"], lock["last_error"], lock["next_check_at"]),
+                )
                 outcome = "codes read"
                 if not state_checked:
                     outcome += "; current lock state could not be confirmed"

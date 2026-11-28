@@ -45,6 +45,27 @@ def test_failed_state_read_does_not_clear_offline_after_successful_code_read(syn
     assert updated['state']=='unavailable' and updated['codes_read_at']
 
 
+@pytest.mark.parametrize("after_changes", [False, True])
+def test_successful_manual_read_queues_verification_and_clears_only_initial_read_failure(syncer, after_changes):
+    run(syncer.import_listings())
+    run(syncer.discover_locks())
+    lock = syncer.db.one("SELECT * FROM locks WHERE entity_id='lock.124_maple'")
+    phase = " after changes" if after_changes else ""
+    error = f"could not read the lock{phase} (temporary error)"
+    syncer.db.execute(
+        "UPDATE locks SET fail_count=1, last_error=?, next_check_at='2099-01-01' WHERE id=?",
+        (error, lock["id"]),
+    )
+    response = TestClient(create_app(syncer)).post(
+        "/lock-refresh", data={"property_id": lock["property_id"]}, follow_redirects=False,
+    )
+    assert response.status_code == 303
+    updated = syncer.db.one("SELECT * FROM locks WHERE id=?", (lock["id"],))
+    assert updated["next_check_at"] is None
+    assert updated["fail_count"] == int(after_changes)
+    assert updated["last_error"] == (error if after_changes else None)
+
+
 @pytest.mark.parametrize('status,data,expected',[(200,{'entity_id':'lock.test','state':'locked'},'locked'),(404,{},None)])
 def test_targeted_ha_read_is_get_only(status,data,expected):
     calls=[]
