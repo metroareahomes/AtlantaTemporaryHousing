@@ -52,6 +52,9 @@
         <input type="hidden" name="q" value="{{ q }}">
         <input type="hidden" name="owner" value="{{ selected_owner }}">
         <button>Check lock</button>
+        {% for p in r.problems if p.retry_removal_lock %}
+        <button formaction="lock-retry-removal" name="lock_id" value="{{ p.retry_removal_lock }}">Retry code removal</button>
+        {% endfor %}
       </form>
       {% endif %}
     </article>
