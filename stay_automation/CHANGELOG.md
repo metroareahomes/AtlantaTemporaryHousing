@@ -1,3 +1,7 @@
+## 0.6.91
+
+- Explain inquiry triggers, checkout check-ins, calendar holds, and activity logs on both Who’s extending? pages.
+
 ## 0.6.90
 
 - Point Web direct to AtlantaTemporaryHousing.com.

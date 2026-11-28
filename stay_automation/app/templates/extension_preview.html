@@ -2,7 +2,7 @@
 {% block body %}
 <div class="page-head"><h1>Who’s extending? - {{ extension_owner }}</h1></div>
 <section class="panel">
-<p>Review current and upcoming reservations across {{ extension_owner }}’s homes. This preview reads Hostaway conversations without changing the calendar or sending messages.</p>
+<p>Review current and upcoming reservations across {{ extension_owner }}’s homes. This preview reads Hostaway conversations without changing the calendar or sending messages. <a href="#extension-automation-guide">How the live automation works</a></p>
 <form action="extension-preview" method="get">
 <input type="hidden" name="owner" value="{{ extension_owner }}">
 <label for="review-property">Property</label>
@@ -56,6 +56,29 @@ Apply extension and turnover holds to {{ extension_owner }}’s calendars</label
 {% if not live_calendar %}<p>Enable and save calendar holds to run an update.</p>{% endif %}
 {% if calendar_refresh.message %}<p role="status">{{ calendar_refresh.message }}</p>{% endif %}
 {% endif %}
+</section>
+<section class="panel" id="extension-automation-guide">
+<h2>How the extension automation works</h2>
+<details>
+<summary>When a new inquiry triggers messages</summary>
+<ol>
+<li><strong>Hostaway sends a reservation webhook.</strong> Stay Automation checks that the reservation belongs to the configured account and the listing is active, tagged to the owner, and selected above. The OpenAI API key must be configured. The eligible Hostaway statuses are Inquiry, Pending, and Unconfirmed. A Pending or Unconfirmed booking request with a potential conflict can also appear in the Activity log for staff review. Staff handle booking approval.</li>
+<li><strong>There is exactly one checked-in guest on that listing.</strong> Stay Automation verifies that the requested dates are valid and the requested arrival is today or later. It checks the current guest’s latest reservation and Hostaway conversation to see whether their checkout plans need confirming.</li>
+<li><strong>The dates and conversation justify asking.</strong> The workflow skips this pair of messages when the requested dates overlap booked nights, firm extension dates, or proposed turnover nights. It also skips when the guest’s plans are settled, an extension request already needs handling, the host already followed up, or the guest promised an update. For a stay of one to three nights, the guest must have raised an extension and the review must find it appropriate to contact them. If there is a tentative end date for that short stay, the inquiry must overlap the possible extension.</li>
+<li><strong>Both Hostaway conversations are ready.</strong> The inquiry needs a guest message and a verified conversation separate from the current guest’s. Any sent outgoing message in the inquiry conversation stops both messages, including a staff reply, a Hostaway template, or a checkout link. The automation also checks whether a checkout check-in has already been recorded for the current guest’s reservation and checkout date.</li>
+<li><strong>Stay Automation sends both messages in order.</strong> It asks the current guest to confirm their checkout, then tells the inquirer it is waiting for that answer. The inquirer’s dates still need to be confirmed before booking.</li>
+</ol>
+</details>
+<details>
+<summary>Routine checkout check-ins and calendar holds</summary>
+<p>Selected properties can receive a separate checkout check-in around 9 a.m. Eastern, ten days before checkout, if the guest is already checked in and the conversation review says to ask. The automation has one day to send that check-in. The inquiry workflow and routine check-in share a one-message limit for the same reservation and checkout date.</p>
+<p>The calendar switch above controls extension and turnover holds for this owner. The property checkboxes also opt individual homes into descriptive notes and eligible guest messages. Calendar reviews can add or release holds as booking and extension plans change. Turnover rules can be configured for each owner. The calendar switch and message eligibility are evaluated separately.</p>
+</details>
+<details>
+<summary>How to check what happened</summary>
+<p>Use <strong>Review reservations</strong> and <strong>Dry-run an inquiry</strong> to see the proposed messages and date conflicts. Live processing also checks the webhook, both Hostaway conversations, and the earlier checkout check-in record. An inquiry can expire if it is still waiting to be processed ten minutes after it was queued.</p>
+<p>In the <a href="events">Activity log</a>, “Asked the current guest and acknowledged the inquiry” records both sends. A webhook entry records receipt. Some eligibility checks end quietly. If there is a send warning, check both Hostaway conversations because the current guest’s message is sent first.</p>
+</details>
 </section>
 {% for row in preview_rows %}
 <section class="panel" id="reservation-{{ row.id }}">
