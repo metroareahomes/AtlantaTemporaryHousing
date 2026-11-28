@@ -112,7 +112,7 @@ def test_website_inquiry_without_incoming_message(syncer, monkeypatch, source, a
         (now.isoformat(),),
     )
     sent = []
-    raw = {"id": "23", "accountId": "22", "listingMapId": "101", "status": "inquiry", "channelId": "2000",
+    raw = {"id": "23", "listingMapId": "101", "status": "inquiry", "channelId": "2000",
            "source": "ATH web 00000000-0000-4000-8000-000000000001" if source == "website" else "manual",
            "insertedOn": (now - timedelta(minutes=age)).isoformat(),
            "arrivalDate": "2026-11-29", "departureDate": "2026-12-31"}
