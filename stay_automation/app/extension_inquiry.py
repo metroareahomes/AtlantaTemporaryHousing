@@ -1,5 +1,6 @@
 """Send the initial inquiry messages for explicitly enabled listings."""
-from datetime import date, datetime, timedelta
+import re
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 
@@ -12,6 +13,12 @@ from .hostaway import HostawayError
 
 INQUIRY_STATUSES = frozenset({"inquiry", "pending", "unconfirmed"})
 BOOKING_REQUEST_STATUSES = INQUIRY_STATUSES - {"inquiry"}
+INQUIRY_WINDOW = timedelta(minutes=10)
+WEBSITE_SOURCE = re.compile(r"ATH web [0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.IGNORECASE)
+WEBSITE_ACKNOWLEDGMENT = (
+    "Thanks for your inquiry. We’re confirming the current guest’s checkout plans before we can "
+    "confirm your dates. We’ll follow up once we have an update."
+)
 
 
 def enabled(syncer, listing):
@@ -38,8 +45,17 @@ async def prepare_inquiry(syncer, item, client):
     if (status not in INQUIRY_STATUSES or str(raw.get("id")) != str(rid)
             or str(raw.get("accountId")) != str(account) or str(raw.get("listingMapId")) != str(listing)):
         return
-    arrival, departure = (date.fromisoformat(raw[key]) for key in ("arrivalDate", "departureDate"))
     now = syncer.now()
+    website = (status == "inquiry" and str(raw.get("channelId")) == "2000"
+               and WEBSITE_SOURCE.fullmatch(str(raw.get("source", ""))) is not None)
+    if website:
+        # A later update to an older inquiry (including approval) must not count as a new request.
+        created = datetime.fromisoformat(raw.get("insertedOn") or raw["reservationDate"])
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if not timedelta(0) <= now - created <= INQUIRY_WINDOW:
+            return
+    arrival, departure = (date.fromisoformat(raw[key]) for key in ("arrivalDate", "departureDate"))
     if not now.date() <= arrival < departure:
         return
     guests = syncer.db.query(
@@ -52,7 +68,8 @@ async def prepare_inquiry(syncer, item, client):
         return
     guest = guests[0]
     await review_reservation(syncer, client, guest)
-    result = simulate_inquiry(guest, arrival, departure)
+    result = simulate_inquiry(guest, arrival, departure,
+                              checkout_confirmation_pending=website and guest.get("inquiry_followup_pending", False))
     if status in BOOKING_REQUEST_STATUSES:
         checkout = date.fromisoformat(guest["departure_date"])
         extension_end = guest.get("hold_end")
@@ -67,22 +84,23 @@ async def prepare_inquiry(syncer, item, client):
                 f"Current guest outlook: {guest.get('note', 'Unknown')}. {result['reason']}",
                 level="warning", reservation_id=rid,
             )
-    if not result.get("current_guest") or result.get("inquirer") != WAITING_FOR_GUEST:
+    message = result.get("current_guest")
+    if result.get("inquirer") != WAITING_FOR_GUEST or (not message and not website):
         return
     checkout = guest["departure_date"]
-    if syncer.db.one("SELECT 1 FROM extension_live_messages WHERE reservation_id=? AND checkout=?",
+    if message and syncer.db.one("SELECT 1 FROM extension_live_messages WHERE reservation_id=? AND checkout=?",
                      (guest["id"], checkout)):
         return
     thread = conversation(await hostaway.guest_messages(rid), rid, account, now)
     if any(not incoming for _, incoming, _ in thread.values()):
         return
-    if not thread:
+    if not thread and not website:
         raise HostawayError("Inquiry conversation is not ready")
-    guest_thread = await hostaway.extension_conversation(guest["id"], listing)
     inquiry_thread = await hostaway.extension_conversation(rid, listing)
-    if guest_thread == inquiry_thread:
+    guest_thread = await hostaway.extension_conversation(guest["id"], listing) if message else None
+    if guest_thread is not None and guest_thread == inquiry_thread:
         raise ValueError("Inquiry and reservation share a conversation")
-    return guest, guest_thread, inquiry_thread, result["current_guest"]
+    return guest, guest_thread, inquiry_thread, message, website
 
 
 async def run_inquiries(syncer):
@@ -96,7 +114,7 @@ async def run_inquiries(syncer):
         for item in items:
             rid, listing = item["id"], item["listing_id"]
             done = "UPDATE extension_live_inquiries SET attempts=-1 WHERE id=?"
-            if not enabled(syncer, listing) or syncer.now() - datetime.fromisoformat(item["received_at"]) > timedelta(minutes=10):
+            if not enabled(syncer, listing) or syncer.now() - datetime.fromisoformat(item["received_at"]) > INQUIRY_WINDOW:
                 db.execute(done, (rid,))
                 continue
             try:
@@ -110,17 +128,24 @@ async def run_inquiries(syncer):
             db.execute(done, (rid,))
             if not action or not enabled(syncer, listing):
                 continue
-            guest, guest_thread, inquiry_thread, message = action
-            claim = db.one("INSERT OR IGNORE INTO extension_live_messages VALUES (?,?) RETURNING reservation_id",
+            guest, guest_thread, inquiry_thread, message, website = action
+            if message:
+                claim = db.one("INSERT OR IGNORE INTO extension_live_messages VALUES (?,?) RETURNING reservation_id",
                                (guest["id"], guest["departure_date"]))
-            if not claim:
-                continue
+                if not claim:
+                    continue
             try:
-                await syncer.hostaway.send_extension_message(guest_thread, message)
+                if message:
+                    await syncer.hostaway.send_extension_message(guest_thread, message)
                 if enabled(syncer, listing):
-                    await syncer.hostaway.send_extension_message(inquiry_thread, WAITING_FOR_GUEST)
-                    db.log("extension.inquiry_messages", "Asked the current guest and acknowledged the inquiry.",
-                           reservation_id=rid)
+                    if website:
+                        await syncer.hostaway.send_extension_message(inquiry_thread, WEBSITE_ACKNOWLEDGMENT,
+                                                                     communication_type="email")
+                    else:
+                        await syncer.hostaway.send_extension_message(inquiry_thread, WAITING_FOR_GUEST)
+                    detail = ("Asked the current guest and acknowledged the inquiry." if message else
+                              "Acknowledged the website inquiry while awaiting the current guest’s reply.")
+                    db.log("extension.inquiry_messages", detail, reservation_id=rid)
             except (HostawayError, httpx.HTTPError):
                 db.log("extension.inquiry_send_failed", "Inquiry messaging could not be completed. Check both conversations.",
                        level="warning", reservation_id=rid)
