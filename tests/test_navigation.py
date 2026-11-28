@@ -62,7 +62,7 @@ def test_navigation_separates_daily_work_from_setup_and_pricing(syncer, active, 
         ("turnover-rules?owner=Kurt", "Turnover rules - Kurt"),
         ("turnover-rules?owner=Mike", "Turnover rules - Mike"),
         ("https://extend.atlantatemporaryhousing.com/extend/kurt", "Extending direct"),
-        ("https://atlanta-temporary-housing-map.beamingcacao18.chatgpt.site/", "Web direct"),
+        ("https://atlantatemporaryhousing.com/", "Web direct"),
         ("staff-signin/owner", "Owner settings"),
         ("https://hostaway-complaint-analyzer.onrender.com/", "Hostaway Complaint Analyzer"),
     ]
