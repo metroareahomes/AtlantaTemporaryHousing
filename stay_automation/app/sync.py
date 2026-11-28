@@ -294,7 +294,7 @@ class Syncer:
         payload = _decode_webhook(payload)
         if _other_object(payload):
             inquiry_id = _incoming_message_reservation_id(payload, self.settings.hostaway_account_id)
-            if inquiry_id is not None:
+            if inquiry_id is not None and self.settings.extension_ai_api_key:
                 queue_inquiry(self, await self.hostaway.reservation(inquiry_id), inquiry_id)
             return []
         self.db.set_setting("last_webhook_at", utcnow())

@@ -141,9 +141,11 @@ def test_guest_message_webhooks_are_dropped_quietly(syncer):
 
 
 def test_incoming_message_queues_inquiry_without_reservation_webhook(syncer, monkeypatch):
+    from dataclasses import replace
     from app import extension_inquiry
 
     monkeypatch.setattr(extension_inquiry, "enabled", lambda _, listing: listing == 100)
+    monkeypatch.setattr(syncer, "settings", replace(syncer.settings, extension_ai_api_key="test"))
     syncer.hostaway.reservations_data[1] = dict(res(status="inquiry"), accountId=12345)
     body = {"object": "conversationMessage", "event": "message.received", "accountId": 12345,
             "data": {"id": 9, "reservationId": 1, "isIncoming": 1}}
