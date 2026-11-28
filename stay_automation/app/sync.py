@@ -291,8 +291,12 @@ class Syncer:
             self.extension_pricing.receive(payload)
         except Exception:
             self.db.log("pricing.extension_failed", "Could not record an extension webhook event.", level="warning")
+        payload = _decode_webhook(payload)
         if _other_object(payload):
-            return []  # Hostaway also posts guest messages and the like; they are not ours and not worth a line
+            inquiry_id = _incoming_message_reservation_id(payload, self.settings.hostaway_account_id)
+            if inquiry_id is not None:
+                queue_inquiry(self, await self.hostaway.reservation(inquiry_id), inquiry_id)
+            return []
         self.db.set_setting("last_webhook_at", utcnow())
         reservation_id = webhook_reservation_id(payload, self.settings.hostaway_account_id)
         if reservation_id is None:
@@ -308,15 +312,34 @@ class Syncer:
         return what
 
 
-def _other_object(payload: Any) -> bool:
-    """True for a well-formed Hostaway webhook about something other than a reservation (e.g. a guest message)."""
+def _decode_webhook(payload: Any) -> Any:
     for _ in range(2):
-        if isinstance(payload, str):
-            try:
-                payload = json.loads(payload)
-            except json.JSONDecodeError:
-                return False
+        if not isinstance(payload, str):
+            break
+        try:
+            payload = json.loads(payload)
+        except json.JSONDecodeError:
+            break
+    return payload
+
+
+def _other_object(payload: Any) -> bool:
     return isinstance(payload, dict) and payload.get("object") not in (None, "reservation")
+
+
+def _incoming_message_reservation_id(payload: dict, account_id: str) -> int | None:
+    if payload.get("object") != "conversationMessage" or payload.get("event") != "message.received":
+        return None
+    message = payload.get("data", payload)
+    if not isinstance(message, dict) or message.get("isIncoming") not in (1, "1"):
+        return None
+    if any(str(item["accountId"]) != str(account_id)
+           for item in (payload, message) if item.get("accountId") is not None):
+        return None
+    reservation_id = str(message.get("reservationId"))
+    if reservation_id.isascii() and reservation_id.isdecimal() and int(reservation_id) > 0:
+        return int(reservation_id)
+    return None
 
 
 def _shape(payload: Any) -> str:
@@ -334,14 +357,7 @@ def _shape(payload: Any) -> str:
 
 
 def webhook_reservation_id(payload: Any, account_id: str) -> int | None:
-    # addon_stdin may deliver the JSON body re-encoded as a JSON string.
-    for _ in range(2):
-        if not isinstance(payload, str):
-            break
-        try:
-            payload = json.loads(payload)
-        except json.JSONDecodeError:
-            return None
+    payload = _decode_webhook(payload)
     if not isinstance(payload, dict):
         return None
     if payload.get("accountId") and str(payload["accountId"]) != str(account_id):
@@ -350,6 +366,10 @@ def webhook_reservation_id(payload: Any, account_id: str) -> int | None:
         return None
     data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
     try:
-        return int(data["id"]) if "listingMapId" in data or payload.get("object") == "reservation" else None
+        if data.get("accountId") is not None and str(data["accountId"]) != str(account_id):
+            return None
+        if payload.get("object") == "reservation":
+            return int(data.get("id") or payload["objectId"])
+        return int(data["id"]) if "listingMapId" in data else None
     except (KeyError, TypeError, ValueError):
         return None

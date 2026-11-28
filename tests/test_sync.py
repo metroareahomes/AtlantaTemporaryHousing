@@ -140,6 +140,22 @@ def test_guest_message_webhooks_are_dropped_quietly(syncer):
     assert not syncer.db.get_setting("last_webhook_at")  # the top bar only moves for reservation news
 
 
+def test_incoming_message_queues_inquiry_without_reservation_webhook(syncer, monkeypatch):
+    from app import extension_inquiry
+
+    monkeypatch.setattr(extension_inquiry, "enabled", lambda _, listing: listing == 100)
+    syncer.hostaway.reservations_data[1] = dict(res(status="inquiry"), accountId=12345)
+    body = {"object": "conversationMessage", "event": "message.received", "accountId": 12345,
+            "data": {"id": 9, "reservationId": 1, "isIncoming": 1}}
+    run(syncer.handle_webhook({**body, "data": {**body["data"], "isIncoming": 0}}))
+    run(syncer.handle_webhook({**body, "data": {**body["data"], "accountId": 999}}))
+    assert not syncer.db.query("SELECT id FROM extension_live_inquiries")
+    run(syncer.handle_webhook(json.dumps(json.dumps(body))))
+    run(syncer.handle_webhook(body))
+    queued = syncer.db.query("SELECT id, listing_id FROM extension_live_inquiries")
+    assert queued == [{"id": 1, "listing_id": 100}]
+
+
 def test_sync_and_webhook_record_changes(syncer):
     run(syncer.import_listings())
     assert run(syncer.sync_reservations()) == 1
@@ -158,6 +174,7 @@ def test_sync_and_webhook_record_changes(syncer):
 def test_webhook_reservation_id():
     body = {"object": "reservation", "accountId": 12345, "data": {"id": 55}}
     assert webhook_reservation_id(body, "12345") == 55
+    assert webhook_reservation_id({**body, "data": {}, "objectId": "55"}, "12345") == 55
     assert webhook_reservation_id(json.dumps(json.dumps(body)), "12345") == 55  # double-encoded stdin
     assert webhook_reservation_id({**body, "accountId": 1}, "12345") is None
     assert webhook_reservation_id({"object": "conversationMessage", "data": {"id": 5}}, "12345") is None
