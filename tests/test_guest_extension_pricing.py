@@ -383,6 +383,9 @@ def test_extension_pricing_uses_stay_automation_rules_and_webhook(syncer):
 def test_open_night_markups_stop_at_first_barrier_or_seven_nights(barrier, expected_count):
     from app.db import DB
     from app.extension_pricing import ExtensionPricing
+    from app.extension_pricing import extension_intent as integrated_extension_intent
+    assert integrated_extension_intent("I wanted to ask you was the place available for Monday?")
+    assert not integrated_extension_intent("Was the pool available for Monday?")
     checkout = date(2030, 6, 12)
     dates = [(checkout + timedelta(days=i)).isoformat() for i in range(9)]
     calendar = {night: {"date": night, "status": "available", "price": 200} for night in dates}
