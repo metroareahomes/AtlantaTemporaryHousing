@@ -612,7 +612,7 @@ class PricingSimulator:
                 proportional_rate = (money(rows[0]['current']) * (1 - money(discount) / 100)).quantize(
                     Decimal('.01'), rounding=ROUND_HALF_UP,
                 )
-                if (money(arrival_price) < proportional_rate
+                if (weekday == 3 and money(arrival_price) < proportional_rate
                         and money(arrival['price']) == live_rates[start]
                         and money(arrival['price']) != money(arrival_price)
                         and str(arrival.get('minimumStay')) == '3'

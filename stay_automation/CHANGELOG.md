@@ -1,3 +1,7 @@
+## 0.6.106
+
+- Remove the Monday Special rate fallback. Verify the calculated Monday rate and three-night minimum before discounting Tuesday.
+
 ## 0.6.105
 
 - Apply any remaining Monday Special savings to Tuesday only and unwind active Monday specials that discounted Wednesday.
