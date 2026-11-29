@@ -1,3 +1,7 @@
+## 0.6.105
+
+- Apply any remaining Monday Special savings to Tuesday only and unwind active Monday specials that discounted Wednesday.
+
 ## 0.6.104
 
 - Use a proportional arrival rate when Hostaway ignores a lower special rate, while preserving the total three-night savings.
