@@ -606,14 +606,17 @@ class PricingSimulator:
                     {'startDate': start, 'endDate': start, 'price': arrival_price},
                 ])
                 arrival, = await self.s.hostaway.pricing_calendar(listing_id, start, start)
-                if (money(arrival_price) < 5
-                        and money(arrival['price']) != money(arrival_price)
+                proportional_rate = (money(rows[0]['current']) * (1 - money(discount) / 100)).quantize(
+                    Decimal('.01'), rounding=ROUND_HALF_UP,
+                )
+                if (money(arrival_price) < proportional_rate
                         and money(arrival['price']) == live_rates[start]
+                        and money(arrival['price']) != money(arrival_price)
                         and str(arrival.get('minimumStay')) == '3'
                         and vacancy_issue(arrival) is None):
                     fallback, fallback_error = self.special_rates(
                         self.special_baseline(calendar, {} if retrying else previous),
-                        listing, at, discount, minimum_rate=Decimal('5'),
+                        listing, at, discount, minimum_rate=proportional_rate,
                     )
                     if not fallback_error:
                         record['first_price_attempt'] = arrival_price
