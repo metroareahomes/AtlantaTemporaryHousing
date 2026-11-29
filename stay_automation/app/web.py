@@ -1325,7 +1325,9 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
                         raise ValueError('Check Wright only, enter 20% and leave the threshold blank')
                     applied = await pricing.apply_wright_special(choices[0])
                 elif form.get('special_action') == 'apply_selected':
-                    bulk_report = await pricing.apply_selected_special(form, weekday=weekday)
+                    bulk_report = await pricing.apply_selected_special(
+                        form, weekday=weekday, retry_closed=monday and bool(owner) and form.get('special_retry_closed') == 'on',
+                    )
                 else:
                     result = await pricing.thursday_special(form, weekday=weekday)
             except ValueError as exc:
