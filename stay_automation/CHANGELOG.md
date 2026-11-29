@@ -1,3 +1,7 @@
+## 0.6.110
+
+- Open the booking and extension guide from the Direct booking menu.
+
 ## 0.6.109
 
 - Add a Stripe company setup shortcut under Setup.
