@@ -38,7 +38,7 @@ from .reservations import code_status, property_state, within
 from .sync import Syncer
 from . import staff_signin
 from .setup_help import SETUP_FIELDS
-from .pricing import manual_settings, PricingSimulator, DEFAULTS as PRICING_DEFAULTS, TZ as PRICING_TZ, read_config as pricing_config, validate as validate_pricing
+from .pricing import THURSDAY_END_DAYS, manual_settings, PricingSimulator, DEFAULTS as PRICING_DEFAULTS, TZ as PRICING_TZ, read_config as pricing_config, validate as validate_pricing
 from .property_sheet import PropertySheet, valid_endpoint
 
 HERE = Path(__file__).parent
@@ -1344,7 +1344,7 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
         )
         return page(request, 'thursday_special.html', properties=properties, owners=OWNERS,
                     special=form, result=result, error=error, applied=applied, bulk_report=bulk_report, schedule=schedule, special_owner=owner,
-                    special_day=special_day, special_path=special_path,
+                    special_day=special_day, special_path=special_path, end_days=THURSDAY_END_DAYS,
                     nights="Monday, Tuesday and Wednesday" if monday else "Thursday, Friday and Saturday")
 
     @app.post("/pricing-settings-save")

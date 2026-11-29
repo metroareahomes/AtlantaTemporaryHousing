@@ -1,3 +1,7 @@
+## 0.6.97
+
+- Add owner-specific start and end controls for the Monday and Thursday Specials and restore Thursday calendar values at the scheduled cutoff.
+
 ## 0.6.93
 
 - Accept Hostaway inquiry listing IDs returned as text, use saved turnover rules in live inquiry review, and log the outcome under the inquiry ID.
