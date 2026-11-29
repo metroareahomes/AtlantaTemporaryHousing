@@ -1,3 +1,7 @@
+## 0.6.99
+
+- Hold the departure night for extension markups, backfill eligible holds from the existing queue, and release holds and markups at checkout.
+
 ## 0.6.98
 
 - Apply the Monday and Thursday Special discounts to the first night down to $1, then split any remaining savings across nights two and three.

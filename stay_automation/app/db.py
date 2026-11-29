@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS extension_rates (
     stay_average_rate TEXT,
     owner TEXT,
     checkout_night TEXT,
+    checkout_cleanup INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (listing_id, night)
 );
 CREATE TABLE IF NOT EXISTS extension_price_windows (
@@ -68,6 +69,14 @@ CREATE TABLE IF NOT EXISTS extension_price_windows (
     starts_at REAL NOT NULL,
     cutoff REAL NOT NULL,
     PRIMARY KEY (listing_id, night, cutoff)
+);
+CREATE TABLE IF NOT EXISTS extension_checkout_holds (
+    listing_id INTEGER NOT NULL,
+    night TEXT NOT NULL,
+    reservation_id INTEGER NOT NULL,
+    checkout_at TEXT NOT NULL,
+    original_note TEXT NOT NULL,
+    PRIMARY KEY (listing_id, night)
 );
 CREATE TABLE IF NOT EXISTS extension_booking_events (
     reservation_id INTEGER NOT NULL,
@@ -269,7 +278,7 @@ CREATE TABLE IF NOT EXISTS thermostats (
 
 # Columns added after the first release; applied to existing databases on start.
 MIGRATIONS = {
-    "extension_rates": {"checkout_night": "TEXT"},
+    "extension_rates": {"checkout_night": "TEXT", "checkout_cleanup": "INTEGER NOT NULL DEFAULT 0"},
     "extension_live_holds": {"hold_label": "TEXT"},
     "staff": {
         "owner_scope": "TEXT NOT NULL DEFAULT ''",

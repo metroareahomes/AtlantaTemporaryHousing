@@ -414,3 +414,53 @@ def test_open_night_markups_stop_at_first_barrier_or_seven_nights(barrier, expec
     assert db.query("SELECT night FROM extension_rates WHERE tracking=1 ORDER BY night") == [
         {"night": night} for night in dates[:2]
     ]
+
+
+def test_integrated_extension_pricing_releases_owned_hold_and_markup_at_checkout():
+    from app.db import DB
+    from app.extension_pricing import ExtensionPricing
+
+    now = datetime(2030, 6, 12, 9, 59, tzinfo=TZ)
+    departure = now.date().isoformat()
+    next_night = (now.date() + timedelta(days=1)).isoformat()
+    calendar = {
+        night: {"date": night, "status": "available", "isAvailable": 1, "price": 200, "note": ""}
+        for night in (departure, next_night)
+    }
+
+    class Hostaway:
+        async def reservation(self, reservation_id):
+            return {"status": "modified", "listingMapId": 100, "departureDate": departure, "checkOutTime": 10}
+
+        async def pricing_calendar(self, listing, first, last):
+            return [dict(day) for night, day in calendar.items() if first <= night <= last]
+
+        async def apply_calendar_intervals(self, listing, intervals):
+            for item in intervals:
+                day = calendar[item["startDate"]]
+                day.update({key: value for key, value in item.items() if key not in ("startDate", "endDate")})
+                day["status"] = "available" if day["isAvailable"] else "blocked"
+
+    db = DB(":memory:")
+    service = ExtensionPricing(SimpleNamespace(
+        db=db, hostaway=Hostaway(), now=lambda: now, settings=SimpleNamespace(default_checkout_hour=10),
+    ))
+    cutoff = now.replace(hour=10, minute=0)
+    for night in calendar:
+        db.execute(
+            "INSERT INTO extension_rates(listing_id,night,rate,base_rate,reservation_id,checkout_night,owner) "
+            "VALUES(100,?,'220','200',9,?,'Kurt')",
+            (night, departure),
+        )
+    calendar[departure]["price"] = 220
+    calendar[next_night]["price"] = 209  # A newer PriceLabs rate.
+    run(service.backfill_checkout_holds(now, {"Kurt": {"enabled": True}}))
+    assert calendar[departure]["isAvailable"] == 0
+    assert run(service.expire_at_checkout(now)) == set()
+    assert calendar[departure]["price"] == 220
+    assert run(service.expire_at_checkout(cutoff)) == {(100, 9)}
+    assert calendar[departure]["price"] == 200
+    assert calendar[departure]["isAvailable"] == 1
+    assert calendar[next_night]["price"] == 209
+    assert not db.query("SELECT * FROM extension_checkout_holds")
+    assert not db.query("SELECT * FROM extension_rates WHERE tracking=1")

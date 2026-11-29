@@ -2,13 +2,14 @@
 import html
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from zoneinfo import ZoneInfo
 
 from .extension_report import guest_key, record_booking, record_price_window, reconcile_bookings
 from .pricing import vacancy_issue
+from .reservations import _hour
 
 OWNERS = ("Mike", "Kurt")
 TZ = ZoneInfo("America/New_York")
@@ -234,6 +235,14 @@ class ExtensionPricing:
             )
             stay_average = stay_average.quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
         checkout = first.isoformat()
+        if clock is not None:
+            hour = _hour(reservation.get("checkOutTime"), self.s.settings.default_checkout_hour)
+            checkout_at = datetime.combine(first, time(hour), TZ)
+            if self.s.now() >= checkout_at:
+                return
+            if use_stay_average or percent > 0:
+                async with self.s.extension_calendar_lock:
+                    await self.hold_checkout(listing_id, reservation_id, checkout, checkout_at)
         final = first + timedelta(days=MAX_EXTENSION_NIGHTS - 1)
         markup = use_stay_average or percent > 0
         while first <= final:
@@ -257,12 +266,143 @@ class ExtensionPricing:
                 if rate <= 0 or rate == base:
                     continue
                 self.db.execute(
-                    "INSERT OR IGNORE INTO extension_rates(listing_id,night,rate,base_rate,reservation_id,guest_key,use_stay_average,stay_average_rate,owner,checkout_night) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO extension_rates(listing_id,night,rate,base_rate,reservation_id,guest_key,"
+                    "use_stay_average,stay_average_rate,owner,checkout_night,checkout_cleanup) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,1)",
                     (listing_id, day["date"], str(rate), str(base), reservation_id, guest_key(reservation),
                      use_stay_average, str(stay_average) if stay_average is not None else None, owner, checkout),
                 )
             first = last + timedelta(days=1)
+
+    async def hold_checkout(self, listing, reservation, night, checkout_at):
+        hostaway = self.s.hostaway
+        day, = await hostaway.pricing_calendar(listing, night, night)
+        marker = f"[Extension pricing checkout hold {reservation}]"
+        record = self.db.one(
+            "SELECT * FROM extension_checkout_holds WHERE listing_id=? AND night=?", (listing, night)
+        )
+        note = day.get("note") or ""
+        if record and record["reservation_id"] != reservation:
+            return
+        if record and note == marker and blocked(day):
+            return
+        if vacancy_issue(day) is not None or (record and note != record["original_note"]):
+            return
+        self.db.execute(
+            "INSERT OR IGNORE INTO extension_checkout_holds VALUES(?,?,?,?,?)",
+            (listing, night, reservation, checkout_at.isoformat(), note),
+        )
+        await hostaway.apply_calendar_intervals(listing, [
+            {"startDate": night, "endDate": night, "isAvailable": 0, "note": marker},
+        ])
+        verified, = await hostaway.pricing_calendar(listing, night, night)
+        if not blocked(verified) or verified.get("note") != marker:
+            raise ValueError("Hostaway did not verify the checkout hold")
+        self.db.log("pricing.extension_checkout_hold",
+                    f"Verified checkout hold for listing {listing} on {night}.",
+                    reservation_id=reservation)
+
+    async def backfill_checkout_holds(self, local, rules):
+        setting = "extension_checkout_holds_backfilled"
+        if self.db.get_setting(setting):
+            return
+        groups = self.db.query(
+            "SELECT DISTINCT listing_id,reservation_id,owner,checkout_night FROM extension_rates "
+            "WHERE tracking=1 AND reservation_id IS NOT NULL AND checkout_night >= ? "
+            "AND CAST(rate AS REAL) > CAST(base_rate AS REAL)",
+            (local.date().isoformat(),),
+        )
+        complete = True
+        for group in groups:
+            if not rules.get(group["owner"], {}).get("enabled"):
+                continue
+            reservation_id = group["reservation_id"]
+            listing_id = group["listing_id"]
+            night = group["checkout_night"]
+            try:
+                reservation = await self.s.hostaway.reservation(reservation_id)
+                if (reservation.get("status") not in ("new", "modified")
+                        or str(reservation.get("listingMapId")) != str(listing_id)
+                        or reservation.get("departureDate") != night):
+                    continue
+                hour = _hour(reservation.get("checkOutTime"), self.s.settings.default_checkout_hour)
+                checkout_at = datetime.combine(date.fromisoformat(night), time(hour), TZ)
+                if self.s.now() < checkout_at:
+                    await self.hold_checkout(listing_id, reservation_id, night, checkout_at)
+            except Exception:
+                complete = False
+                self.db.log("pricing.extension_failed",
+                            f"Could not verify the checkout hold for listing {listing_id}; will retry.",
+                            level="warning", reservation_id=reservation_id)
+        if complete:
+            self.db.set_setting(setting, "1")
+
+    async def expire_at_checkout(self, local):
+        pending = set()
+        tracked = self.db.query(
+            "SELECT listing_id,reservation_id,checkout_night AS night FROM extension_rates "
+            "WHERE (tracking=1 OR checkout_cleanup=1) AND reservation_id IS NOT NULL AND checkout_night <= ? "
+            "UNION SELECT listing_id,reservation_id,night FROM extension_checkout_holds WHERE night <= ?",
+            (local.date().isoformat(), local.date().isoformat()),
+        )
+        for group in tracked:
+            listing, reservation, night = (group[key] for key in ("listing_id", "reservation_id", "night"))
+            hold = self.db.one(
+                "SELECT * FROM extension_checkout_holds WHERE listing_id=? AND night=? AND reservation_id=?",
+                (listing, night, reservation),
+            )
+            synced = self.db.one("SELECT check_out_at,departure_date FROM reservations WHERE id=?", (reservation,))
+            cutoff = synced["check_out_at"] if synced and synced["departure_date"] == night else (
+                hold["checkout_at"] if hold else datetime.combine(
+                    date.fromisoformat(night), time(self.s.settings.default_checkout_hour), TZ
+                ).isoformat()
+            )
+            if local < datetime.fromisoformat(cutoff):
+                continue
+            pending.add((listing, reservation))
+            try:
+                await self.release_checkout(listing, reservation, night, hold)
+            except Exception:
+                self.db.log("pricing.extension_failed",
+                            f"Checkout cleanup could not be verified for listing {listing}; will retry.",
+                            level="warning", reservation_id=reservation)
+        return pending
+
+    async def release_checkout(self, listing, reservation, departure, hold):
+        hostaway = self.s.hostaway
+        rates = {row["night"]: row for row in self.db.query(
+            "SELECT * FROM extension_rates WHERE listing_id=? AND reservation_id=? AND checkout_night=?",
+            (listing, reservation, departure),
+        )}
+        marker = f"[Extension pricing checkout hold {reservation}]"
+        for night in sorted(rates.keys() | ({departure} if hold else set())):
+            day, = await hostaway.pricing_calendar(listing, night, night)
+            changes = {}
+            row = rates.get(night)
+            if (row and row["base_rate"] is not None and eligible(day, True)
+                    and money(day["price"]) > money(row["base_rate"])
+                    and any(amount is not None and money(day["price"]) == money(amount)
+                            for amount in (row["rate"], row["snapshot_rate"]))):
+                changes["price"] = float(money(row["base_rate"]))
+            if night == departure and hold and day.get("note") == marker and blocked(day):
+                changes.update(isAvailable=1, note=hold["original_note"])
+            if not changes:
+                continue
+            await hostaway.apply_calendar_intervals(listing, [{"startDate": night, "endDate": night} | changes])
+            verified, = await hostaway.pricing_calendar(listing, night, night)
+            if ("price" in changes and money(verified["price"]) != money(changes["price"])
+                    or "note" in changes and (
+                        vacancy_issue(verified) is not None or (verified.get("note") or "") != changes["note"]
+                    )):
+                raise ValueError("Hostaway did not verify the checkout cleanup")
+        self.db.execute("UPDATE extension_rates SET tracking=0,checkout_cleanup=0 WHERE listing_id=? AND reservation_id=? "
+                        "AND checkout_night=?", (listing, reservation, departure))
+        if hold:
+            self.db.execute("DELETE FROM extension_checkout_holds WHERE listing_id=? AND night=?",
+                            (listing, departure))
+        self.db.log("pricing.extension_checkout_release",
+                    f"Finished extension pricing cleanup for listing {listing} at checkout.",
+                    reservation_id=reservation)
 
     def stop_tracking(self, row):
         self.db.execute(
@@ -317,6 +457,9 @@ class ExtensionPricing:
         rules = read_settings(self.db)
         local = self.s.now().astimezone(TZ)
         today, clock = local.date(), local.strftime("%H:%M")
+        async with self.s.extension_calendar_lock:
+            stopped = await self.expire_at_checkout(local)
+            await self.backfill_checkout_holds(local, rules)
         if not any(rule["enabled"] for rule in rules.values()):
             reconcile_bookings(self.db, local)
             return
@@ -338,7 +481,6 @@ class ExtensionPricing:
                     continue
                 self.db.execute("UPDATE extension_messages SET processed=1 WHERE id=?", (item["id"],))
 
-        stopped = set()
         checked = {}
         rows = self.db.query(
             "SELECT tracked.*, COALESCE(checkout_night, "
