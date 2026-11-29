@@ -355,10 +355,10 @@ def test_live_wright_trial_checks_all_nights_and_applies_only_once(syncer, block
 
 
 @pytest.mark.parametrize(('last_rate', 'expected'), [
-    (250, ['1', '239.50', '239.50']),
-    (250.05, ['1', '239.49', '239.55']),
+    (250, ['10', '220.00', '']),
+    (250.05, ['10', '219.99', '']),
 ])
-def test_special_splits_savings_that_would_reduce_first_night_below_one_dollar(last_rate, expected):
+def test_thursday_special_applies_remainder_to_friday_only(last_rate, expected):
     thursday = FRIDAY - timedelta(days=1)
     rows, error = PricingSimulator.special_rates([
         day('2030-06-13', price=100),

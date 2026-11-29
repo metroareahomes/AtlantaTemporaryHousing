@@ -1,3 +1,7 @@
+## 0.6.108
+
+- Use the same $10 floor and second-night-only remainder for Monday and Thursday, and update both specials’ descriptions.
+
 ## 0.6.107
 
 - Use Hostaway’s $10 nightly minimum in the initial Monday Special calculation and put remaining savings on Tuesday.
