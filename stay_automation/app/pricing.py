@@ -275,7 +275,7 @@ class PricingSimulator:
                 original = before[date]
                 if money(day['price']) == money(item['price']):
                     day['price'] = original['current']
-                if str(day.get('minimumStay')) == str(item['minimumStay']):
+                if 'minimumStay' in item and str(day.get('minimumStay')) == str(item['minimumStay']):
                     day['minimumStay'] = original['minimum_stay']
             baseline.append(day)
         return baseline
@@ -294,12 +294,21 @@ class PricingSimulator:
         else:
             total = sum(money(row['current']) for row in rows)
             savings = (total * money(discount) / 100).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
-            first_rate = money(rows[0]['current']) - savings
-            if savings <= 0 or first_rate <= 0:
-                error = 'The three-night savings cannot fit on the first night at a positive rate'
+            rates = [money(row['current']) for row in rows]
+            first_discount = min(savings, rates[0] - 1)
+            overflow = savings - first_discount
+            second_discount = (overflow / 2).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
+            discounts = [first_discount, second_discount, overflow - second_discount]
+            proposed_rates = [rate - amount for rate, amount in zip(rates, discounts)]
+            if savings <= 0 or first_discount < 0 or any(rate <= 0 for rate in proposed_rates):
+                error = 'The three-night savings cannot be applied while keeping all nightly rates positive'
             else:
-                rows[0]['proposed'] = str(first_rate)
-                rows[0]['reason'] += f' · Full three-night savings of ${savings:.2f}'
+                rows[0]['proposed'] = str(proposed_rates[0])
+                rows[0]['reason'] += f' · Three-night savings of ${savings:.2f}'
+                for row, rate, amount in zip(rows[1:], proposed_rates[1:], discounts[1:]):
+                    if amount:
+                        row['proposed'] = str(rate)
+                        row['reason'] = f'Special discount of ${amount:.2f}'
         if error:
             for row in rows:
                 row.pop('proposed_minimum_stay', None)
@@ -529,8 +538,6 @@ class PricingSimulator:
             previous = json.loads(self.db.get_setting(key, '{}'))
             if previous and (weekday == 3 or previous.get('phase') == phase or previous['status'] != 'verified'):
                 raise ValueError('A write was already attempted for this run. Check the Hostaway calendar.')
-            if previous and len(previous['requested']) != 1:
-                raise ValueError('This Monday run started with the prior pricing rules and will expire at 5 PM Eastern.')
             try:
                 listing = await self.s.hostaway.pricing_listing(listing_id)
                 calendar = await self.s.hostaway.pricing_calendar(listing_id, start, end)
@@ -554,8 +561,19 @@ class PricingSimulator:
                 'startDate': start, 'endDate': start,
                 'price': float(rows[0]['proposed']), 'minimumStay': 3,
             }]
+            live_rates = {day['date']: money(day['price']) for day in calendar}
+            for row in rows[1:]:
+                date = row['date']
+                rate = money(row['proposed'] or row['current'])
+                if row['proposed'] or rate != live_rates[date]:
+                    intervals.append({'startDate': date, 'endDate': date, 'price': float(rate)})
             # Persist the intent before sending. A timeout can mean the write succeeded.
             record = {'status': 'attempted', 'before': rows, 'requested': intervals}
+            if previous:
+                record['prior_prices'] = {
+                    row['date']: str(live_rates[row['date']])
+                    for row in rows if live_rates[row['date']] != money(row['current'])
+                }
             if bulk and (weekday == 0 or owner):
                 record.update(phase=phase, listing_id=listing_id, start=start, end=end, owner=owner)
             self.db.set_setting(key, json.dumps(record))
@@ -572,6 +590,7 @@ class PricingSimulator:
             except Exception:
                 raise ValueError('The update was attempted but could not be verified. Check the calendar in Hostaway before making further changes.') from None
             record['status'] = 'verified'
+            record.pop('prior_prices', None)
             self.db.set_setting(key, json.dumps(record))
             return ', '.join(f"{item['startDate']} at ${item['price']:.2f}" for item in intervals)
 
@@ -613,10 +632,13 @@ class PricingSimulator:
                         day = current[date]
                         before = original[date]
                         changes = {}
-                        if money(day['price']) == money(item['price']):
+                        written_price = item['price']
+                        prior_price = record.get('prior_prices', {}).get(date, written_price)
+                        if money(day['price']) in (money(written_price), money(prior_price)):
                             changes['price'] = float(money(before['current']))
                         minimum = before['minimum_stay']
-                        if str(day.get('minimumStay')) == '3' and str(minimum).isdigit() and int(minimum) != 3:
+                        if ('minimumStay' in item and str(day.get('minimumStay')) == str(item['minimumStay'])
+                                and str(minimum).isdigit() and int(minimum) != item['minimumStay']):
                             changes['minimumStay'] = int(minimum)
                         if changes:
                             updates.append({'startDate': date, 'endDate': date, **changes})

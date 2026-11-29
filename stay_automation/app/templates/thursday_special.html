@@ -7,19 +7,19 @@
 <h2>How the Monday Special works</h2>
 <ul>
 <li>At the selected time on Sunday, start the special for the upcoming Monday through Wednesday if all three nights are vacant.</li>
-<li>Set a three-night minimum for Monday arrivals. Tuesday and Wednesday keep their PriceLabs rates and minimum stays.</li>
-<li>If the special is still running Monday at 2:15 AM Eastern, reread Hostaway rates after the 2 AM PriceLabs sync and refresh the discount. A rate still carrying the Sunday discount uses its original price as the baseline.</li>
-<li>At the selected time on Monday, stop the special and restore the Monday price and minimum stay when those values still match the automation’s last write. Later changes from PriceLabs or staff are preserved.</li>
+<li>Set a three-night minimum for Monday arrivals. Tuesday and Wednesday keep their existing minimum stays.</li>
+<li>If the special is still running Monday at 2:15 AM Eastern, reread Hostaway rates after the 2 AM PriceLabs sync and refresh the discount. Any night still carrying the Sunday discount uses its original price as the baseline.</li>
+<li>At the selected time on Monday, stop the special and restore discounted rates and the Monday minimum stay when those values still match the automation’s last write. Later changes from PriceLabs or staff are preserved.</li>
 </ul>
 {% else %}
 <h2>How the Thursday Special works</h2>
 <ul>
 <li>At the selected time on Thursday, start the special for Thursday through Saturday if all three nights are vacant.</li>
-<li>Set a three-night minimum for Thursday arrivals. Friday and Saturday keep their PriceLabs rates and minimum stays.</li>
-<li>At the selected end time, restore the Thursday price and minimum stay if they still match the last write.</li>
+<li>Set a three-night minimum for Thursday arrivals. Friday and Saturday keep their existing minimum stays.</li>
+<li>At the selected end time, restore discounted rates and the Thursday minimum stay if they still match the last write.</li>
 </ul>
 {% endif %}
-<p>We calculate the discount using the total Hostaway rate for all three nights and deduct the entire savings from {{ special_day }}. For example, 20% off a $600 three-night total saves $120 on {{ special_day }}. The three-night arrival minimum ties that savings to a booking that fills all three nights.</p>
+<p>We calculate the discount using the total Hostaway rate for all three nights and apply the savings to {{ special_day }} first, down to $1. Any remaining savings are split as evenly as possible across nights two and three, to the cent. The three-night arrival minimum ties that savings to a booking that fills all three nights.</p>
 <p>Preview reviews the rates and minimums before applying. Select homes by checkbox, a first-night rate threshold, or both. Checked homes bypass the threshold.</p>
 {% if applied %}<p role="status">Verified in Hostaway: {{ applied }}. {{ special_day }} minimum: 3 nights.</p>{% endif %}
 {% if bulk_report %}<ul>{% for report in bulk_report %}<li>{{ report }}</li>{% endfor %}</ul>{% endif %}
