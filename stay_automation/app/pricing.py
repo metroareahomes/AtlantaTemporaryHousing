@@ -472,7 +472,7 @@ class PricingSimulator:
         for report in reports:
             self.db.log(f'pricing.{special_day}_special', report)
 
-    async def apply_selected_special(self, form, *, weekday=3):
+    async def apply_selected_special(self, form, *, weekday=3, retry_closed=False):
         special_day = "Thursday" if weekday == 3 else "Monday"
         local = self.s.now().astimezone(TZ)
         if weekday == 3 and local.weekday() != 3:
@@ -491,6 +491,7 @@ class PricingSimulator:
                     prop['id'], bulk=True, discount=form['special_discount'].strip(),
                     floor=None if prop['id'] in checked else money(form['special_floor']),
                     owner=form.get('special_owner', ''), expected_date=result[special_day.lower()], weekday=weekday,
+                    retry_closed=retry_closed,
                 )
                 minimum = special_day
                 reports.append(f"{prop['name']}: Verified in Hostaway — {rates}; {minimum} minimum 3 nights")
@@ -498,7 +499,7 @@ class PricingSimulator:
                 reports.append(f"{prop['name']}: {exc}")
         return reports or ['No homes qualified']
 
-    async def apply_wright_special(self, property_id, *, bulk=False, discount='20', floor=None, owner='', expected_date=None, weekday=3):
+    async def apply_wright_special(self, property_id, *, bulk=False, discount='20', floor=None, owner='', expected_date=None, weekday=3, retry_closed=False):
         if self._lock.locked():
             raise ValueError('A pricing action is already running')
         async with self._lock:
@@ -536,15 +537,24 @@ class PricingSimulator:
             key_prefix = 'pricing_wright_trial' if weekday == 3 else 'pricing_monday_special'
             key = f'{key_prefix}_{listing_id}_{start}'
             previous = json.loads(self.db.get_setting(key, '{}'))
-            if previous and (weekday == 3 or previous.get('phase') == phase or previous['status'] != 'verified'):
+            retrying = retry_closed and previous.get('status') == 'closed' and previous.get('owner') == owner
+            if previous and not retrying and (weekday == 3 or previous.get('phase') == phase or previous['status'] != 'verified'):
                 raise ValueError('A write was already attempted for this run. Check the Hostaway calendar.')
             try:
                 listing = await self.s.hostaway.pricing_listing(listing_id)
                 calendar = await self.s.hostaway.pricing_calendar(listing_id, start, end)
                 at = datetime.combine(target, datetime.min.time(), TZ)
-                rows, error = self.special_rates(self.special_baseline(calendar, previous), listing, at, discount)
+                rows, error = self.special_rates(
+                    self.special_baseline(calendar, {} if retrying else previous), listing, at, discount
+                )
             except Exception:
                 raise ValueError('Could not verify the calendar. No updates were sent.') from None
+            if retrying:
+                baseline = {row['date']: row for row in previous['before']}
+                if any(money(day['price']) != money(baseline[day['date']]['current'])
+                       or str(day.get('minimumStay')) != str(baseline[day['date']]['minimum_stay'])
+                       for day in calendar):
+                    raise ValueError('The calendar no longer matches the pre-special rates and minimum stays. No updates were sent.')
             if floor is not None and not any(
                 row['date'] == start and row['current'] and money(row['current']) > floor for row in rows
             ):
@@ -569,7 +579,7 @@ class PricingSimulator:
                     intervals.append({'startDate': date, 'endDate': date, 'price': float(rate)})
             # Persist the intent before sending. A timeout can mean the write succeeded.
             record = {'status': 'attempted', 'before': rows, 'requested': intervals}
-            if previous:
+            if previous and not retrying:
                 record['prior_prices'] = {
                     row['date']: str(live_rates[row['date']])
                     for row in rows if live_rates[row['date']] != money(row['current'])

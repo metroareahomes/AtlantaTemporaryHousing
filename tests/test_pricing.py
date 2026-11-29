@@ -540,6 +540,11 @@ def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer,
         assert len(writes) == (1 if ignored == 'minimumStay' else 2)
         assert all(item['startDate'] == '2030-06-10' for batch in writes for item in batch)
         assert [item['price'] for item in live.values()] == [50, 200, 200]
+        run(service.tick_thursday_schedule(weekday=0))
+        assert [item['minimumStay'] for item in live.values()] == [2, 2, 2]
+        ignored = None
+        reports = run(service.apply_selected_special(form, weekday=0, retry_closed=True))
+        assert any('Verified in Hostaway' in report for report in reports)
         return
     run(PricingSimulator(syncer).tick_thursday_schedule(weekday=0))
     initial_count = 3 if first_rate == 50 else 2
