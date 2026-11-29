@@ -1,3 +1,7 @@
+## 0.6.109
+
+- Add a Stripe company setup shortcut under Setup.
+
 ## 0.6.108
 
 - Use the same $10 floor and second-night-only remainder for Monday and Thursday, and update both specials’ descriptions.

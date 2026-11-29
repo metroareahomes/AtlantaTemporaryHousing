@@ -53,6 +53,7 @@ def test_navigation_separates_daily_work_from_setup_and_pricing(syncer, active, 
         (".", "Status"), ("properties", "Properties"), ("staff", "Staff & access")]
     assert [(link["href"], link["text"]) for link in nav.links if link["nested"]] == [
         *((f"setup?section={key}", title) for key, title in SETUP_SECTIONS),
+        ("staff-signin/owner", "Stripe company setup"),
         ("events", "Activity log"),
         ("monday-special", "The Monday Special"),
         ("thursday-special", "The Thursday Special"),
