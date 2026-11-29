@@ -29,6 +29,7 @@
             {% for key, title in setup_sections %}
             <a href="setup?section={{ key }}" class="{{ 'on' if active == 'setup' and setup_section == key }}" {{ 'aria-current=page' if active == 'setup' and setup_section == key }}>{{ title }}</a>
             {% endfor %}
+            <a href="staff-signin/owner">Stripe company setup</a>
             <a href="events" class="{{ 'on' if active == 'events' }}" {{ 'aria-current=page' if active == 'events' }}>Activity log</a>
           </div>
         </details>
