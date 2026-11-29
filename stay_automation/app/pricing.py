@@ -281,7 +281,7 @@ class PricingSimulator:
         return baseline
 
     @staticmethod
-    def special_rates(calendar, listing, at, discount, *, minimum_rate=Decimal('1')):
+    def special_rates(calendar, listing, at, discount, *, minimum_rate=Decimal('1'), second_night_only=False):
         rule = {'discount': '', 'minimums': [3, None, None], 'discount_all_dates': True}
         dates = [(at.date() + timedelta(days=offset)).isoformat() for offset in range(3)]
         days = [day for day in calendar if day['date'] in dates]
@@ -297,7 +297,9 @@ class PricingSimulator:
             rates = [money(row['current']) for row in rows]
             first_discount = min(savings, rates[0] - minimum_rate)
             overflow = savings - first_discount
-            second_discount = (overflow / 2).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
+            second_discount = overflow if second_night_only else (overflow / 2).quantize(
+                Decimal('.01'), rounding=ROUND_HALF_UP,
+            )
             discounts = [first_discount, second_discount, overflow - second_discount]
             proposed_rates = [rate - amount for rate, amount in zip(rates, discounts)]
             if savings <= 0 or first_discount < 0 or any(rate <= 0 for rate in proposed_rates):
@@ -380,7 +382,7 @@ class PricingSimulator:
                         if money(first_night_rate) <= floor:
                             continue
                     listing = await self.s.hostaway.pricing_listing(listing_id)
-                    rows, error = self.special_rates(calendar, listing, at, discount)
+                    rows, error = self.special_rates(calendar, listing, at, discount, second_night_only=weekday == 0)
                     if error:
                         results.append({'name': name, 'rows': rows, 'ineligible': True, 'reason': error})
                         continue
@@ -545,7 +547,8 @@ class PricingSimulator:
                 calendar = await self.s.hostaway.pricing_calendar(listing_id, start, end)
                 at = datetime.combine(target, datetime.min.time(), TZ)
                 rows, error = self.special_rates(
-                    self.special_baseline(calendar, {} if retrying else previous), listing, at, discount
+                    self.special_baseline(calendar, {} if retrying else previous), listing, at, discount,
+                    second_night_only=weekday == 0,
                 )
             except Exception:
                 raise ValueError('Could not verify the calendar. No updates were sent.') from None
@@ -616,7 +619,7 @@ class PricingSimulator:
                         and vacancy_issue(arrival) is None):
                     fallback, fallback_error = self.special_rates(
                         self.special_baseline(calendar, {} if retrying else previous),
-                        listing, at, discount, minimum_rate=proportional_rate,
+                        listing, at, discount, minimum_rate=proportional_rate, second_night_only=weekday == 0,
                     )
                     if not fallback_error:
                         record['first_price_attempt'] = arrival_price
@@ -691,7 +694,11 @@ class PricingSimulator:
                     offset = 0
                     end_clock = config.get('end_clock', MONDAY_END)
                 end_date = datetime.fromisoformat(start).date() + timedelta(days=offset)
-                if (record['status'] == 'verified'
+                obsolete_monday = weekday == 0 and any(
+                    item['startDate'] == record['end'] and money(item['price']) < money(record['before'][-1]['current'])
+                    for item in record['requested']
+                )
+                if (record['status'] == 'verified' and not obsolete_monday
                         and (local.date(), local.strftime('%H:%M')) < (end_date, end_clock)):
                     continue
                 try:

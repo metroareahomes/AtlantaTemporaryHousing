@@ -538,8 +538,8 @@ def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer,
         syncer.now = lambda: monday - timedelta(days=1) + timedelta(hours=1)
     run(service.tick_thursday_schedule(weekday=0))
     if ignored == 'one_dollar':
-        assert [item['price'] for batch in writes[1:] for item in batch] == [1, 40, 160, 160]
-        assert [item['price'] for item in live.values()] == [40, 160, 160]
+        assert [item['price'] for batch in writes[1:] for item in batch] == [1, 40, 120]
+        assert [item['price'] for item in live.values()] == [40, 120, 200]
         assert live['2030-06-10']['minimumStay'] == 3
         return
     if ignored:
@@ -560,7 +560,7 @@ def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer,
     assert set(writes[0][0]) == {'startDate', 'endDate', 'minimumStay'}
     assert writes[0][0]['minimumStay'] == 3
     assert [item['price'] for batch in writes[1:] for item in batch] == (
-        [1, 179.50, 179.50] if first_rate == 50 else [80]
+        [1, 159] if first_rate == 50 else [80]
     )
     live['2030-06-10']['price'] = 250
     syncer.now = lambda: monday.replace(hour=2, minute=14)
@@ -569,7 +569,7 @@ def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer,
     syncer.now = lambda: monday.replace(hour=2, minute=15)
     run(service.tick_thursday_schedule(weekday=0))
     assert [item['price'] for batch in writes[initial_count:] for item in batch] == (
-        [120, 200, 200] if first_rate == 50 else [120]
+        [120, 200] if first_rate == 50 else [120]
     )
     live['2030-06-12']['price'] = 275
     syncer.now = lambda: monday.replace(hour=9, minute=30) if custom_schedule else monday.replace(hour=17)
