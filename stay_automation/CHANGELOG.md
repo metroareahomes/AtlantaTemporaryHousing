@@ -1,3 +1,7 @@
+## 0.6.98
+
+- Apply the Monday and Thursday Special discounts to the first night down to $1, then split any remaining savings across nights two and three.
+
 ## 0.6.97
 
 - Add owner-specific start and end controls for the Monday and Thursday Specials and restore Thursday calendar values at the scheduled cutoff.

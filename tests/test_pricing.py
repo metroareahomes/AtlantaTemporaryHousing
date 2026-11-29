@@ -350,15 +350,19 @@ def test_live_wright_trial_checks_all_nights_and_applies_only_once(syncer, block
         run(PricingSimulator(syncer).apply_wright_special(str(pid)))
 
 
-def test_special_skips_when_full_savings_exceed_first_night_rate():
+@pytest.mark.parametrize(('last_rate', 'expected'), [
+    (250, ['1', '239.50', '239.50']),
+    (250.05, ['1', '239.49', '239.55']),
+])
+def test_special_splits_savings_that_would_reduce_first_night_below_one_dollar(last_rate, expected):
     thursday = FRIDAY - timedelta(days=1)
     rows, error = PricingSimulator.special_rates([
         day('2030-06-13', price=100),
         day('2030-06-14', price=250),
-        day('2030-06-15', price=250),
+        day('2030-06-15', price=last_rate),
     ], LISTING, thursday, '20')
-    assert 'cannot fit on the first night' in error
-    assert all(not row['proposed'] and 'proposed_minimum_stay' not in row for row in rows)
+    assert not error
+    assert [row['proposed'] for row in rows] == expected
 
 
 def test_bulk_special_rechecks_threshold_and_preserves_manual_selection(syncer):
@@ -477,7 +481,8 @@ def test_owner_pages_scope_selection_and_save_distinct_discounts(syncer):
 
 
 @pytest.mark.parametrize('custom_schedule', [False, True])
-def test_monday_special_discounts_first_of_three_vacant_nights_and_is_independent(syncer, custom_schedule):
+@pytest.mark.parametrize('first_rate', [50, 200])
+def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer, custom_schedule, first_rate):
     from starlette.datastructures import FormData
 
     syncer.db.execute(
@@ -493,6 +498,7 @@ def test_monday_special_discounts_first_of_three_vacant_nights_and_is_independen
         return dict(LISTING, id=listing_id)
 
     live = {f'2030-06-{d}': day(f'2030-06-{d}', price=200, minimumStay=2) for d in (10, 11, 12)}
+    live['2030-06-10']['price'] = first_rate
 
     async def calendar(listing_id, start, end):
         assert (start, end) == ('2030-06-10', '2030-06-12')
@@ -527,16 +533,16 @@ def test_monday_special_discounts_first_of_three_vacant_nights_and_is_independen
     run(service.tick_thursday_schedule(weekday=0))
     run(PricingSimulator(syncer).tick_thursday_schedule(weekday=0))
     assert len(writes) == 1
-    assert [item.get('minimumStay') for item in writes[0]] == [3]
-    assert [item['startDate'] for item in writes[0]] == ['2030-06-10']
-    # PriceLabs reset Monday’s rate. Tuesday and Wednesday were left alone.
+    assert [item.get('minimumStay') for item in writes[0]] == ([3, None, None] if first_rate == 50 else [3])
+    assert [item['price'] for item in writes[0]] == ([1, 179.50, 179.50] if first_rate == 50 else [80])
+    # PriceLabs reset Monday’s rate. Tuesday and Wednesday still have their existing rates.
     live['2030-06-10']['price'] = 250
     syncer.now = lambda: monday.replace(hour=2, minute=14)
     run(service.tick_thursday_schedule(weekday=0))
     assert len(writes) == 1
     syncer.now = lambda: monday.replace(hour=2, minute=15)
     run(service.tick_thursday_schedule(weekday=0))
-    assert [item['price'] for item in writes[1]] == [120]
+    assert [item['price'] for item in writes[1]] == ([120, 200, 200] if first_rate == 50 else [120])
     live['2030-06-12']['price'] = 275
     syncer.now = lambda: monday.replace(hour=9, minute=30) if custom_schedule else monday.replace(hour=17)
     run(service.tick_thursday_schedule(weekday=0))
