@@ -406,6 +406,19 @@ def test_bulk_special_rechecks_threshold_and_preserves_manual_selection(syncer):
     assert any('Verified in Hostaway' in report for report in reports)
     assert any('no longer meets the threshold' in report for report in reports)
 
+    service.save_thursday_schedule(FormData([
+        *form.multi_items(), ('special_time', '14:00'), ('special_end_day', 'Thursday'),
+        ('special_end', '15:30'), ('special_enabled', 'on'),
+    ]))
+    syncer.now = lambda: (FRIDAY - timedelta(days=1)).replace(hour=15, minute=29)
+    run(service.tick_thursday_schedule())
+    assert writes[301][0]['price'] == 78
+    syncer.now = lambda: (FRIDAY - timedelta(days=1)).replace(hour=15, minute=30)
+    run(service.tick_thursday_schedule())
+    assert writes[301] == [{'startDate': '2030-06-13', 'endDate': '2030-06-13',
+                            'price': 180, 'minimumStay': 1}]
+
+
 
 def test_thursday_schedule_uses_saved_selection_and_runs_once_after_restart(syncer):
     from starlette.datastructures import FormData
@@ -463,7 +476,8 @@ def test_owner_pages_scope_selection_and_save_distinct_discounts(syncer):
     assert service.thursday_schedule('Kurt')['discount'] == '20'
 
 
-def test_monday_special_discounts_first_of_three_vacant_nights_and_is_independent(syncer):
+@pytest.mark.parametrize('custom_schedule', [False, True])
+def test_monday_special_discounts_first_of_three_vacant_nights_and_is_independent(syncer, custom_schedule):
     from starlette.datastructures import FormData
 
     syncer.db.execute(
@@ -498,12 +512,18 @@ def test_monday_special_discounts_first_of_three_vacant_nights_and_is_independen
         'special_owner': 'Kurt', 'special_property': property_id, 'special_discount': '20',
         'special_time': '14:00', 'special_enabled': 'on',
     })
+    if custom_schedule:
+        form = FormData([*form.multi_items(), ('special_start', '15:00'), ('special_end', '09:30')])
     preview = run(service.thursday_special(form, weekday=0))
     assert preview['monday'] == '2030-06-10'
     assert writes == []
     assert service.thursday_schedule('Kurt', weekday=0) == {}
     service.save_thursday_schedule(form, weekday=0)
     assert service.thursday_schedule('Kurt') == {}
+    if custom_schedule:
+        run(service.tick_thursday_schedule(weekday=0))
+        assert writes == []
+        syncer.now = lambda: monday - timedelta(days=1) + timedelta(hours=1)
     run(service.tick_thursday_schedule(weekday=0))
     run(PricingSimulator(syncer).tick_thursday_schedule(weekday=0))
     assert len(writes) == 1
@@ -518,7 +538,7 @@ def test_monday_special_discounts_first_of_three_vacant_nights_and_is_independen
     run(service.tick_thursday_schedule(weekday=0))
     assert [item['price'] for item in writes[1]] == [120]
     live['2030-06-12']['price'] = 275
-    syncer.now = lambda: monday.replace(hour=17)
+    syncer.now = lambda: monday.replace(hour=9, minute=30) if custom_schedule else monday.replace(hour=17)
     run(service.tick_thursday_schedule(weekday=0))
     assert [item['price'] for item in live.values()] == [250, 200, 275]
     assert [item['minimumStay'] for item in live.values()] == [2, 2, 2]

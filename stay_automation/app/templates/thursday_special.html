@@ -6,17 +6,17 @@
 {% if special_day == "Monday" %}
 <h2>How the Monday Special works</h2>
 <ul>
-<li>Sunday at noon Eastern, start the special for the upcoming Monday through Wednesday if all three nights are vacant.</li>
+<li>At the selected time on Sunday, start the special for the upcoming Monday through Wednesday if all three nights are vacant.</li>
 <li>Set a three-night minimum for Monday arrivals. Tuesday and Wednesday keep their PriceLabs rates and minimum stays.</li>
-<li>Monday at 2:15 AM Eastern, reread Hostaway rates after the 2 AM PriceLabs sync and refresh the discount. A rate still carrying the Sunday discount uses its original price as the baseline.</li>
-<li>Monday at 5 PM Eastern, stop the special and restore the Monday price and minimum stay when those values still match the automation’s last write. Later changes from PriceLabs or staff are preserved.</li>
+<li>If the special is still running Monday at 2:15 AM Eastern, reread Hostaway rates after the 2 AM PriceLabs sync and refresh the discount. A rate still carrying the Sunday discount uses its original price as the baseline.</li>
+<li>At the selected time on Monday, stop the special and restore the Monday price and minimum stay when those values still match the automation’s last write. Later changes from PriceLabs or staff are preserved.</li>
 </ul>
 {% else %}
 <h2>How the Thursday Special works</h2>
 <ul>
 <li>At the selected time on Thursday, start the special for Thursday through Saturday if all three nights are vacant.</li>
 <li>Set a three-night minimum for Thursday arrivals. Friday and Saturday keep their PriceLabs rates and minimum stays.</li>
-<li>The scheduled run applies once per owner. PriceLabs can update the rates on its next sync.</li>
+<li>At the selected end time, restore the Thursday price and minimum stay if they still match the last write.</li>
 </ul>
 {% endif %}
 <p>We calculate the discount using the total Hostaway rate for all three nights and deduct the entire savings from {{ special_day }}. For example, 20% off a $600 three-night total saves $120 on {{ special_day }}. The three-night arrival minimum ties that savings to a booking that fills all three nights.</p>
@@ -47,11 +47,16 @@
 <legend>{{ special_day }} schedule</legend>
 <label><input type="checkbox" name="special_enabled" {{ 'checked' if schedule.enabled }}> Run automatically each week</label>
 {% if special_day == "Thursday" %}
-<label>Activation time (Eastern) <input type="time" name="special_time" value="{{ schedule.clock|default('14:00') }}"></label>
-<p>If the app misses the selected minute, that week’s run is skipped.</p>
+<label>Start Thursday (Eastern) <input type="time" name="special_time" value="{{ special.get('special_time', schedule.clock|default('14:00')) }}"></label>
+<label>End day <select name="special_end_day">
+{% for day in end_days %}<option {{ 'selected' if day == special.get('special_end_day', schedule.end_day|default('Monday')) }}>{{ day }}</option>{% endfor %}
+</select></label>
+<p>If the app misses the selected start minute, that week’s run is skipped.</p>
 {% else %}
-<p>Runs Sunday at noon and refreshes Monday at 2:15 AM. The special ends Monday at 5 PM. All times are Eastern.</p>
+<label>Start Sunday (Eastern) <input type="time" name="special_start" value="{{ special.get('special_start', schedule.clock|default('12:00')) }}"></label>
 {% endif %}
+<label>End{% if special_day == "Monday" %} Monday{% endif %} (Eastern)
+<input type="time" name="special_end" value="{{ special.get('special_end', schedule.end_clock|default('17:00' if special_day == 'Monday' else '00:01')) }}"></label>
 <p>Saving uses the discount, owner, checked homes and price threshold above.</p>
 <button name="special_action" value="save_schedule">Save {{ special_day }} schedule</button>
 </fieldset>{% endif %}

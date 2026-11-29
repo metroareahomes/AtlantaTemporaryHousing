@@ -12,6 +12,8 @@ TZ = ZoneInfo('America/New_York')
 MONDAY_START = '12:00'
 MONDAY_REFRESH = '02:15'
 MONDAY_END = '17:00'
+THURSDAY_END = '00:01'
+THURSDAY_END_DAYS = ('Thursday', 'Friday', 'Saturday', 'Sunday', 'Monday')
 DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 DEFAULTS = {'pricing_discount': '10', 'pricing_threshold': '200', 'pricing_window': '24',
             'pricing_property': '0', 'pricing_start_day': '4', 'pricing_start_time': '14:00',
@@ -20,11 +22,11 @@ DEFAULTS = {'pricing_discount': '10', 'pricing_threshold': '200', 'pricing_windo
             'pricing_end_day': '0', 'pricing_end_time': '00:01'}
 
 
-def monday_phase(local):
+def monday_phase(local, config):
     clock = local.strftime('%H:%M')
-    if local.weekday() == 6 and clock >= MONDAY_START:
+    if local.weekday() == 6 and clock >= config.get('clock', MONDAY_START):
         return 'initial'
-    if local.weekday() == 0 and clock < MONDAY_END:
+    if local.weekday() == 0 and clock < config.get('end_clock', MONDAY_END):
         return 'refresh' if clock >= MONDAY_REFRESH else 'initial'
     return None
 
@@ -381,9 +383,19 @@ class PricingSimulator:
 
     def save_thursday_schedule(self, form, *, weekday=3):
         special_day = "Thursday" if weekday == 3 else "Monday"
-        clock = form.get('special_time', '') if weekday == 3 else MONDAY_START
-        if not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', clock):
-            raise ValueError(f'Enter a {special_day} activation time')
+        if weekday == 3:
+            clock = form.get('special_time', '')
+            end_clock = form.get('special_end', THURSDAY_END)
+            end_day = form.get('special_end_day', 'Monday')
+        else:
+            clock = form.get('special_start', MONDAY_START)
+            end_clock = form.get('special_end', MONDAY_END)
+            end_day = 'Monday'
+        if any(not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', value)
+               for value in (clock, end_clock)):
+            raise ValueError('Enter a valid start and end time')
+        if end_day not in THURSDAY_END_DAYS or (end_day == special_day == 'Thursday' and end_clock <= clock):
+            raise ValueError('Choose an end day and time after the start')
         enabled = form.get('special_enabled') == 'on'
         owner = form.get('special_owner', '')
         selected = form.getlist('special_property')
@@ -404,7 +416,8 @@ class PricingSimulator:
         if enabled and not (selected or floor):
             raise ValueError(f'Check a home or enter a {special_day} rate threshold before enabling')
         config = {
-            'clock': clock, 'enabled': enabled, 'owner': owner,
+            'clock': clock, 'end_clock': end_clock, 'end_day': end_day,
+            'enabled': enabled, 'owner': owner,
             'selected': selected, 'discount': discount, 'floor': floor,
         }
         self.db.set_setting(f'{special_day.lower()}_special_schedule:{owner}', json.dumps(config))
@@ -416,19 +429,17 @@ class PricingSimulator:
 
     async def tick_thursday_schedule(self, *, weekday=3):
         local = self.s.now().astimezone(TZ)
-        if weekday == 0 and local.weekday() == 0 and local.strftime('%H:%M') >= MONDAY_END:
-            await self.restore_monday_special(local.date().isoformat())
-            return
-        if (weekday == 3 and local.weekday() != 3) or (weekday == 0 and not monday_phase(local)):
-            return
+        await self.restore_ended_specials(local, weekday=weekday)
         for owner in ('Mike', 'Kurt'):
             await self.run_due_thursday_schedule(local, owner, weekday=weekday)
 
     async def run_due_thursday_schedule(self, local, owner, *, weekday=3):
         special_day = "thursday" if weekday == 3 else "monday"
         config = self.thursday_schedule(owner, weekday=weekday)
-        phase = monday_phase(local) if weekday == 0 else None
-        if not config.get('enabled') or (weekday == 3 and config['clock'] != local.strftime('%H:%M')):
+        phase = monday_phase(local, config) if weekday == 0 else None
+        if not config.get('enabled'):
+            return
+        if weekday == 3 and (local.weekday() != 3 or config['clock'] != local.strftime('%H:%M')):
             return
         if weekday == 0 and not phase:
             return
@@ -457,8 +468,8 @@ class PricingSimulator:
         local = self.s.now().astimezone(TZ)
         if weekday == 3 and local.weekday() != 3:
             raise ValueError(f'The {special_day} Special can be applied on {special_day} Eastern time')
-        if weekday == 0 and not monday_phase(local):
-            raise ValueError('The Monday Special runs from Sunday noon to Monday 5 PM Eastern')
+        if weekday == 0 and not monday_phase(local, self.thursday_schedule(form.get('special_owner', ''), weekday=0)):
+            raise ValueError('The Monday Special is outside its scheduled hours')
         result = await self.thursday_special(form, applying=True, weekday=weekday)
         checked = set(form.getlist('special_property'))
         reports = [f"{name}: Calendar could not be verified" for name in result['errors']]
@@ -484,12 +495,13 @@ class PricingSimulator:
         async with self._lock:
             local = self.s.now().astimezone(TZ)
             today = local.date()
-            phase = monday_phase(local) if weekday == 0 else None
+            config = self.thursday_schedule(owner, weekday=weekday)
+            phase = monday_phase(local, config) if weekday == 0 else None
             special_day = 'Thursday' if weekday == 3 else 'Monday'
             if weekday == 3 and today.weekday() != 3:
                 raise ValueError('The live Wright trial can be run on Thursday Eastern time')
             if weekday == 0 and (not bulk or not phase):
-                raise ValueError('The Monday Special runs from Sunday noon to Monday 5 PM Eastern')
+                raise ValueError('The Monday Special is outside its scheduled hours')
             matches = [
                 prop for prop in self.db.query(
                     "SELECT id,name,address,hostaway_listing_id FROM properties "
@@ -533,16 +545,19 @@ class PricingSimulator:
             if error:
                 raise ValueError(error)
             current = self.s.now().astimezone(TZ)
-            if current.date() != today or (weekday == 0 and monday_phase(current) != phase):
-                raise ValueError('The Eastern calendar date changed. No updates were sent.')
+            if (current.date() != today
+                or (weekday == 0 and monday_phase(current, config) != phase)
+                or (weekday == 3 and bulk and config.get('end_day') == 'Thursday'
+                    and current.strftime('%H:%M') >= config['end_clock'])):
+                raise ValueError('The special is outside its scheduled hours. No updates were sent.')
             intervals = [{
                 'startDate': start, 'endDate': start,
                 'price': float(rows[0]['proposed']), 'minimumStay': 3,
             }]
             # Persist the intent before sending. A timeout can mean the write succeeded.
             record = {'status': 'attempted', 'before': rows, 'requested': intervals}
-            if weekday == 0:
-                record.update(phase=phase, listing_id=listing_id, start=start, end=end)
+            if bulk and (weekday == 0 or owner):
+                record.update(phase=phase, listing_id=listing_id, start=start, end=end, owner=owner)
             self.db.set_setting(key, json.dumps(record))
             try:
                 await self.s.hostaway.apply_calendar_intervals(listing_id, intervals)
@@ -561,17 +576,31 @@ class PricingSimulator:
             return ', '.join(f"{item['startDate']} at ${item['price']:.2f}" for item in intervals)
 
 
-    async def restore_monday_special(self, start):
+    async def restore_ended_specials(self, local, *, weekday):
         if self._lock.locked():
             return
+        prefix = 'pricing_wright_trial_' if weekday == 3 else 'pricing_monday_special_'
+        special_day = DAYS[weekday]
+        schedules = {owner: self.thursday_schedule(owner, weekday=weekday) for owner in ('Mike', 'Kurt')}
         async with self._lock:
             records = self.db.query(
-                "SELECT key,value FROM settings WHERE key LIKE 'pricing_monday_special_%' AND key LIKE ?",
-                (f'%_{start}',),
+                "SELECT key,value FROM settings WHERE key GLOB ? AND "
+                "json_extract(value, '$.start') <= ? AND "
+                "json_extract(value, '$.status') IN ('verified', 'attempted')",
+                (prefix + '*', local.date().isoformat()),
             )
             for entry in records:
                 record = json.loads(entry['value'])
-                if record.get('status') not in ('verified', 'attempted'):
+                start = record['start']
+                config = schedules.get(record.get('owner'), {})
+                if weekday == 3:
+                    offset = THURSDAY_END_DAYS.index(config.get('end_day', 'Monday'))
+                    end_clock = config.get('end_clock', THURSDAY_END)
+                else:
+                    offset = 0
+                    end_clock = config.get('end_clock', MONDAY_END)
+                end_date = datetime.fromisoformat(start).date() + timedelta(days=offset)
+                if (local.date(), local.strftime('%H:%M')) < (end_date, end_clock):
                     continue
                 try:
                     listing_id = record['listing_id']
@@ -604,6 +633,6 @@ class PricingSimulator:
                                 raise ValueError('Restore not verified')
                     record['status'] = 'closed'
                     self.db.set_setting(entry['key'], json.dumps(record))
-                    self.db.log('pricing.monday_special', f'Listing {listing_id}: Monday Special ended.')
+                    self.db.log(f'pricing.{special_day.lower()}_special', f'Listing {listing_id}: {special_day} Special ended.')
                 except Exception:
-                    self.db.log('pricing.monday_special', 'Could not verify Monday Special cleanup; will retry.')
+                    self.db.log(f'pricing.{special_day.lower()}_special', f'Listing {listing_id}: cleanup could not be verified; will retry.')
