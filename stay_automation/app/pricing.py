@@ -282,6 +282,8 @@ class PricingSimulator:
 
     @staticmethod
     def special_rates(calendar, listing, at, discount, *, minimum_rate=Decimal('1'), second_night_only=False):
+        if second_night_only:
+            minimum_rate = Decimal('10')
         rule = {'discount': '', 'minimums': [3, None, None], 'discount_all_dates': True}
         dates = [(at.date() + timedelta(days=offset)).isoformat() for offset in range(3)]
         days = [day for day in calendar if day['date'] in dates]
@@ -302,8 +304,11 @@ class PricingSimulator:
             )
             discounts = [first_discount, second_discount, overflow - second_discount]
             proposed_rates = [rate - amount for rate, amount in zip(rates, discounts)]
-            if savings <= 0 or first_discount < 0 or any(rate <= 0 for rate in proposed_rates):
-                error = 'The three-night savings cannot be applied while keeping all nightly rates positive'
+            if (savings <= 0 or first_discount < 0 or any(rate <= 0 for rate in proposed_rates)
+                    or (second_night_only and second_discount and proposed_rates[1] < minimum_rate)):
+                error = ('The savings cannot fit on Monday and Tuesday at Hostaway’s $10 minimum rate'
+                         if second_night_only else
+                         'The three-night savings cannot be applied while keeping all nightly rates positive')
             else:
                 rows[0]['proposed'] = str(proposed_rates[0])
                 rows[0]['reason'] += f' · Three-night savings of ${savings:.2f}'

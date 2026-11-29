@@ -1,3 +1,7 @@
+## 0.6.107
+
+- Use Hostaway’s $10 nightly minimum in the initial Monday Special calculation and put remaining savings on Tuesday.
+
 ## 0.6.106
 
 - Remove the Monday Special rate fallback. Verify the calculated Monday rate and three-night minimum before discounting Tuesday.
