@@ -11,7 +11,7 @@
 <summary><strong>How Guest Extension Pricing works</strong></summary>
 <h3>When rates change</h3>
 <p>When a guest sends a Hostaway message that matches an extension request, Stay Automation checks the reservation and the listing’s owner tag. Pricing must be enabled for that owner. If you set a minimum or maximum booked length, those limits apply to the guest’s existing reservation.</p>
-<p>Starting on the booked checkout date, the automation can mark up consecutive open or eligible blocked nights, up to seven nights. It stops at the first reserved, pending, or otherwise ineligible night, even when more nights are open beyond it. Calendar-rate discounts apply only to consecutive eligible blocked nights, within the same seven-night limit. It changes rates only. Calendar holds, guest quotes, and checkout are handled separately.</p>
+<p>Starting on the booked checkout date, the automation can mark up consecutive open or eligible blocked nights, up to seven nights. It stops at the first reserved, pending, or otherwise ineligible night, even when more nights are open beyond it. Calendar-rate discounts apply only to consecutive eligible blocked nights, within the same seven-night limit. When extension markups are triggered, Stay Automation holds the departure night if it is available. At the reservation’s scheduled checkout time, it releases that hold and restores any rates that still match its markup. Other calendar holds and newer prices are preserved.</p>
 
 <h3>How the nightly rate is calculated</h3>
 <ul>
