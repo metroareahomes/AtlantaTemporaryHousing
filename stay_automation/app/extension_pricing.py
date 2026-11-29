@@ -32,6 +32,8 @@ EXTENSION = re.compile(
     r"|(?:another|one more|extra|additional|\d+ more) (?:night|week)s?\b"
     r"|(?:can|could) (?:we|i) (?:leave|check.out) (?:on|a day later|tomorrow)"
     r"|(?:is|would) (?:it|the (?:house|place|unit)) (?:still )?available (?:after|through|until)\b"
+    r"|(?:is|was|would) (?:it|the (?:house|place|unit|property)) (?:still )?(?:be )?available "
+    r"(?:for|on) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tonight|tomorrow)\b"
     r"|(?:push|move|change) (?:our|my|the) (?:check.out|departure) (?:date |day )?(?:to|back|by)\b)",
     re.IGNORECASE,
 )

@@ -487,7 +487,7 @@ def test_owner_pages_scope_selection_and_save_distinct_discounts(syncer):
 
 
 @pytest.mark.parametrize('custom_schedule', [False, True])
-@pytest.mark.parametrize('first_rate, ignored', [(50, None), (200, None), (50, 'minimumStay'), (50, 'price')])
+@pytest.mark.parametrize('first_rate, ignored', [(50, None), (200, None), (50, 'minimumStay'), (50, 'price'), (50, 'one_dollar')])
 def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer, custom_schedule, first_rate, ignored):
     from starlette.datastructures import FormData
 
@@ -514,15 +514,9 @@ def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer,
         writes.append(intervals)
         for item in intervals:
             live[item['startDate']].update({key: value for key, value in item.items()
-                                           if key in ('price', 'minimumStay') and key != ignored})
+                                           if key in ('price', 'minimumStay') and key != ignored
+                                           and not (ignored == 'one_dollar' and key == 'price' and value == 1)})
 
-    single_day_writes = []
-
-    async def write_day_price(listing_id, date, price):
-        assert live[date]['minimumStay'] == 3
-        single_day_writes.append((date, price))
-
-    syncer.hostaway.apply_calendar_day_price = write_day_price
     syncer.hostaway.pricing_listing = listing
     syncer.hostaway.pricing_calendar = calendar
     syncer.hostaway.apply_calendar_intervals = write
@@ -543,9 +537,15 @@ def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer,
         assert writes == []
         syncer.now = lambda: monday - timedelta(days=1) + timedelta(hours=1)
     run(service.tick_thursday_schedule(weekday=0))
+    if ignored == 'one_dollar':
+        assert [item['price'] for batch in writes[1:] for item in batch] == [1, 5, 177.50, 177.50]
+        assert [item['price'] for item in live.values()] == [5, 177.50, 177.50]
+        assert live['2030-06-10']['minimumStay'] == 3
+        return
     if ignored:
-        assert len(writes) == (1 if ignored == 'minimumStay' else 2)
-        assert single_day_writes == ([('2030-06-10', 1)] if ignored == 'price' else [])
+        assert len(writes) == (1 if ignored == 'minimumStay' else 3)
+        if ignored == 'price':
+            assert [batch[0]['price'] for batch in writes[1:]] == [1, 5]
         assert all(item['startDate'] == '2030-06-10' for batch in writes for item in batch)
         assert [item['price'] for item in live.values()] == [50, 200, 200]
         run(service.tick_thursday_schedule(weekday=0))

@@ -1,3 +1,7 @@
+## 0.6.103
+
+- Recognize weekday availability questions as extension intent and retry silently ignored low special rates at $5 while preserving the total discount.
+
 ## 0.6.102
 
 - Retry an unchanged special arrival rate through Hostaway’s single-day calendar endpoint and log mismatched readback values.

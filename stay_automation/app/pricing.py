@@ -281,7 +281,7 @@ class PricingSimulator:
         return baseline
 
     @staticmethod
-    def special_rates(calendar, listing, at, discount):
+    def special_rates(calendar, listing, at, discount, *, minimum_rate=Decimal('1')):
         rule = {'discount': '', 'minimums': [3, None, None], 'discount_all_dates': True}
         dates = [(at.date() + timedelta(days=offset)).isoformat() for offset in range(3)]
         days = [day for day in calendar if day['date'] in dates]
@@ -295,7 +295,7 @@ class PricingSimulator:
             total = sum(money(row['current']) for row in rows)
             savings = (total * money(discount) / 100).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
             rates = [money(row['current']) for row in rows]
-            first_discount = min(savings, rates[0] - 1)
+            first_discount = min(savings, rates[0] - minimum_rate)
             overflow = savings - first_discount
             second_discount = (overflow / 2).quantize(Decimal('.01'), rounding=ROUND_HALF_UP)
             discounts = [first_discount, second_discount, overflow - second_discount]
@@ -606,13 +606,30 @@ class PricingSimulator:
                     {'startDate': start, 'endDate': start, 'price': arrival_price},
                 ])
                 arrival, = await self.s.hostaway.pricing_calendar(listing_id, start, start)
-                if (money(arrival['price']) != money(arrival_price)
+                if (money(arrival_price) < 5
+                        and money(arrival['price']) != money(arrival_price)
                         and money(arrival['price']) == live_rates[start]
                         and str(arrival.get('minimumStay')) == '3'
                         and vacancy_issue(arrival) is None):
-                    # The batch endpoint acknowledged the request but left the rate alone.
-                    await self.s.hostaway.apply_calendar_day_price(listing_id, start, arrival_price)
-                    arrival, = await self.s.hostaway.pricing_calendar(listing_id, start, start)
+                    fallback, fallback_error = self.special_rates(
+                        self.special_baseline(calendar, {} if retrying else previous),
+                        listing, at, discount, minimum_rate=Decimal('5'),
+                    )
+                    if not fallback_error:
+                        record['first_price_attempt'] = arrival_price
+                        arrival_price = float(fallback[0]['proposed'])
+                        intervals[0]['price'] = arrival_price
+                        intervals[1:] = [
+                            {'startDate': row['date'], 'endDate': row['date'],
+                             'price': float(money(row['proposed'] or row['current']))}
+                            for row in fallback[1:]
+                            if row['proposed'] or money(row['current']) != live_rates[row['date']]
+                        ]
+                        self.db.set_setting(key, json.dumps(record))
+                        await self.s.hostaway.apply_calendar_intervals(listing_id, [
+                            {'startDate': start, 'endDate': start, 'price': arrival_price},
+                        ])
+                        arrival, = await self.s.hostaway.pricing_calendar(listing_id, start, start)
                 if (money(arrival['price']) != money(intervals[0]['price'])
                         or str(arrival.get('minimumStay')) != '3' or vacancy_issue(arrival) is not None):
                     verification_detail = (
@@ -687,8 +704,9 @@ class PricingSimulator:
                         changes = {}
                         written_price = item['price']
                         prior_price = record.get('prior_prices', {}).get(date, written_price)
+                        first_attempt = record.get('first_price_attempt', written_price) if date == start else written_price
                         if (money(day['price']) != money(before['current'])
-                                and money(day['price']) in (money(written_price), money(prior_price))):
+                                and money(day['price']) in (money(written_price), money(prior_price), money(first_attempt))):
                             changes['price'] = float(money(before['current']))
                         minimum = before['minimum_stay']
                         if ('minimumStay' in item and str(day.get('minimumStay')) == str(item['minimumStay'])

@@ -202,13 +202,6 @@ class HostawayClient:
         await self._request("PUT", f"/listings/{listing_id}/calendarIntervals",
                             json=intervals, retry_transient=False, allow_empty=True)
 
-    async def apply_calendar_day_price(self, listing_id: int, night: str, price: float) -> None:
-        await self._request(
-            "PUT", f"/listings/{listing_id}/calendar",
-            json={"startDate": night, "endDate": night, "price": price},
-            retry_transient=False,
-        )
-
     async def booking_report_reservations(self, departing_from: str) -> list[dict[str, Any]]:
         # A booking created in the window may have a future arrival/departure.
         return await self._paged("/reservations", {"departureStartDate": departing_from})
