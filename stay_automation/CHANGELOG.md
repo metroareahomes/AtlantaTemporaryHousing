@@ -1,3 +1,7 @@
+## 0.6.104
+
+- Use a proportional arrival rate when Hostaway ignores a lower special rate, while preserving the total three-night savings.
+
 ## 0.6.103
 
 - Recognize weekday availability questions as extension intent and retry silently ignored low special rates at $5 while preserving the total discount.
