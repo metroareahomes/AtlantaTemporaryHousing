@@ -25,7 +25,7 @@ def test_staff_signin_starts_in_ingress_and_posts_to_render_at_top_level(syncer,
     menu = client.get("/").text
     assert 'href="staff-signin/pilot"' not in menu
     assert f'href="staff-signin/owner">' in menu
-    response = client.get(f"/staff-signin/owner")
+    response = client.get("/staff-signin/booking-guide")
     assert response.status_code == 200
     assert f'action="{staff_signin.RENDER_ORIGIN}/staff-signin" method="post" target="_top"' in response.text
     assert response.headers["referrer-policy"] == "no-referrer"
