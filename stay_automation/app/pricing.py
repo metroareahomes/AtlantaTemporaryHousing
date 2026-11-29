@@ -587,6 +587,7 @@ class PricingSimulator:
             if bulk and (weekday == 0 or owner):
                 record.update(phase=phase, listing_id=listing_id, start=start, end=end, owner=owner)
             self.db.set_setting(key, json.dumps(record))
+            verification_detail = ''
             try:
                 arrival = next(day for day in calendar if day['date'] == start)
                 if str(arrival.get('minimumStay')) != '3':
@@ -595,13 +596,30 @@ class PricingSimulator:
                     ])
                     arrival, = await self.s.hostaway.pricing_calendar(listing_id, start, start)
                     if str(arrival.get('minimumStay')) != '3':
+                        verification_detail = f"Hostaway returned an arrival minimum of {arrival.get('minimumStay')!r}, expected 3."
                         raise ValueError
+                if vacancy_issue(arrival) is not None:
+                    verification_detail = 'Hostaway no longer confirmed the arrival night was available.'
+                    raise ValueError
+                arrival_price = intervals[0]['price']
                 await self.s.hostaway.apply_calendar_intervals(listing_id, [
-                    {key: value for key, value in intervals[0].items() if key != 'minimumStay'},
+                    {'startDate': start, 'endDate': start, 'price': arrival_price},
                 ])
                 arrival, = await self.s.hostaway.pricing_calendar(listing_id, start, start)
+                if (money(arrival['price']) != money(arrival_price)
+                        and money(arrival['price']) == live_rates[start]
+                        and str(arrival.get('minimumStay')) == '3'
+                        and vacancy_issue(arrival) is None):
+                    # The batch endpoint acknowledged the request but left the rate alone.
+                    await self.s.hostaway.apply_calendar_day_price(listing_id, start, arrival_price)
+                    arrival, = await self.s.hostaway.pricing_calendar(listing_id, start, start)
                 if (money(arrival['price']) != money(intervals[0]['price'])
-                        or str(arrival.get('minimumStay')) != '3'):
+                        or str(arrival.get('minimumStay')) != '3' or vacancy_issue(arrival) is not None):
+                    verification_detail = (
+                        f"Hostaway returned an arrival rate of ${money(arrival['price']):.2f} "
+                        f"and minimum of {arrival.get('minimumStay')!r}, expected ${intervals[0]['price']:.2f} "
+                        "and a 3-night minimum."
+                    )
                     raise ValueError
                 if len(intervals) > 1:
                     await self.s.hostaway.apply_calendar_intervals(listing_id, intervals[1:])
@@ -614,7 +632,14 @@ class PricingSimulator:
                 ):
                     raise ValueError
             except Exception:
-                raise ValueError('The update was attempted but could not be verified. Check the calendar in Hostaway before making further changes.') from None
+                if verification_detail:
+                    self.db.log(f'pricing.{special_day.lower()}_special',
+                                f'Listing {listing_id}: {verification_detail}', level='warning')
+                raise ValueError(
+                    'The update was attempted but could not be verified. '
+                    f'{verification_detail + " " if verification_detail else ""}'
+                    'Check the calendar in Hostaway before making further changes.'
+                ) from None
             record['status'] = 'verified'
             record.pop('prior_prices', None)
             self.db.set_setting(key, json.dumps(record))

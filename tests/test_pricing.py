@@ -516,6 +516,13 @@ def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer,
             live[item['startDate']].update({key: value for key, value in item.items()
                                            if key in ('price', 'minimumStay') and key != ignored})
 
+    single_day_writes = []
+
+    async def write_day_price(listing_id, date, price):
+        assert live[date]['minimumStay'] == 3
+        single_day_writes.append((date, price))
+
+    syncer.hostaway.apply_calendar_day_price = write_day_price
     syncer.hostaway.pricing_listing = listing
     syncer.hostaway.pricing_calendar = calendar
     syncer.hostaway.apply_calendar_intervals = write
@@ -538,6 +545,7 @@ def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer,
     run(service.tick_thursday_schedule(weekday=0))
     if ignored:
         assert len(writes) == (1 if ignored == 'minimumStay' else 2)
+        assert single_day_writes == ([('2030-06-10', 1)] if ignored == 'price' else [])
         assert all(item['startDate'] == '2030-06-10' for batch in writes for item in batch)
         assert [item['price'] for item in live.values()] == [50, 200, 200]
         run(service.tick_thursday_schedule(weekday=0))

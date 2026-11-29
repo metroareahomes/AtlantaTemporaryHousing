@@ -1,3 +1,7 @@
+## 0.6.102
+
+- Retry an unchanged special arrival rate through Hostaway’s single-day calendar endpoint and log mismatched readback values.
+
 ## 0.6.101
 
 - Allow an explicit owner-scoped Monday Special retry after verified cleanup, with a fresh check of rates, minimum stays and availability.
