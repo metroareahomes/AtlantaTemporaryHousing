@@ -321,17 +321,19 @@ def test_live_wright_trial_checks_all_nights_and_applies_only_once(syncer, block
         assert lid == 301
         return dict(LISTING, id=lid)
 
+    live = day('2030-06-13', price=250, minimumStay=1)
+
     async def calendar(lid, start, end):
         assert lid == 301
-        return [
-            day(start, price=70 if calls else 250, minimumStay=3 if calls else 1),
-            day('2030-06-14', price=300, minimumStay=2),
+        return [live] if start == end else [
+            live, day('2030-06-14', price=300, minimumStay=2),
             day(end, price=350, countReservedUnits=int(blocked)),
         ]
 
     async def write(lid, intervals):
         assert lid == 301
         calls.append(intervals)
+        live.update({key: value for key, value in intervals[0].items() if key in ('price', 'minimumStay')})
 
     syncer.hostaway.pricing_listing = listing
     syncer.hostaway.pricing_calendar = calendar
@@ -344,7 +346,9 @@ def test_live_wright_trial_checks_all_nights_and_applies_only_once(syncer, block
         return
     assert '$70.00' in run(service.apply_wright_special(str(pid)))
     assert calls == [[
-        {'startDate': '2030-06-13', 'endDate': '2030-06-13', 'price': 70, 'minimumStay': 3},
+        {'startDate': '2030-06-13', 'endDate': '2030-06-13', 'minimumStay': 3},
+    ], [
+        {'startDate': '2030-06-13', 'endDate': '2030-06-13', 'price': 70},
     ]]
     with pytest.raises(ValueError, match='already attempted'):
         run(PricingSimulator(syncer).apply_wright_special(str(pid)))
@@ -382,17 +386,19 @@ def test_bulk_special_rechecks_threshold_and_preserves_manual_selection(syncer):
     async def listing(lid):
         return dict(LISTING, id=lid)
 
+    values = {}
+
     async def calendar(lid, start, end):
         reads[lid] += 1
         current = 180 if lid == 301 or reads[lid] > 2 else 250
-        if lid in writes:
-            item, = writes[lid]
-            return [day(start, price=item['price'], minimumStay=item['minimumStay']),
-                    day('2030-06-14'), day(end)]
-        return [day(start, price=current), day('2030-06-14'), day(end)]
+        first = day(start, price=current) | values.get(lid, {})
+        return [first] if start == end else [first, day('2030-06-14'), day(end)]
 
     async def write(lid, intervals):
         writes[lid] = intervals
+        values.setdefault(lid, {}).update(
+            {key: value for key, value in intervals[0].items() if key in ('price', 'minimumStay')}
+        )
 
     syncer.hostaway.pricing_listing = listing
     syncer.hostaway.pricing_calendar = calendar
@@ -481,8 +487,8 @@ def test_owner_pages_scope_selection_and_save_distinct_discounts(syncer):
 
 
 @pytest.mark.parametrize('custom_schedule', [False, True])
-@pytest.mark.parametrize('first_rate', [50, 200])
-def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer, custom_schedule, first_rate):
+@pytest.mark.parametrize('first_rate, ignored', [(50, None), (200, None), (50, 'minimumStay'), (50, 'price')])
+def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer, custom_schedule, first_rate, ignored):
     from starlette.datastructures import FormData
 
     syncer.db.execute(
@@ -501,15 +507,14 @@ def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer,
     live['2030-06-10']['price'] = first_rate
 
     async def calendar(listing_id, start, end):
-        assert (start, end) == ('2030-06-10', '2030-06-12')
-        return list(live.values())
+        return [day for night, day in live.items() if start <= night <= end]
 
     async def write(listing_id, intervals):
         assert listing_id == 301
         writes.append(intervals)
         for item in intervals:
             live[item['startDate']].update({key: value for key, value in item.items()
-                                           if key in ('price', 'minimumStay')})
+                                           if key in ('price', 'minimumStay') and key != ignored})
 
     syncer.hostaway.pricing_listing = listing
     syncer.hostaway.pricing_calendar = calendar
@@ -531,22 +536,32 @@ def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer,
         assert writes == []
         syncer.now = lambda: monday - timedelta(days=1) + timedelta(hours=1)
     run(service.tick_thursday_schedule(weekday=0))
+    if ignored:
+        assert len(writes) == (1 if ignored == 'minimumStay' else 2)
+        assert all(item['startDate'] == '2030-06-10' for batch in writes for item in batch)
+        assert [item['price'] for item in live.values()] == [50, 200, 200]
+        return
     run(PricingSimulator(syncer).tick_thursday_schedule(weekday=0))
-    assert len(writes) == 1
-    assert [item.get('minimumStay') for item in writes[0]] == ([3, None, None] if first_rate == 50 else [3])
-    assert [item['price'] for item in writes[0]] == ([1, 179.50, 179.50] if first_rate == 50 else [80])
-    # PriceLabs reset Monday’s rate. Tuesday and Wednesday still have their existing rates.
+    initial_count = 3 if first_rate == 50 else 2
+    assert len(writes) == initial_count
+    assert set(writes[0][0]) == {'startDate', 'endDate', 'minimumStay'}
+    assert writes[0][0]['minimumStay'] == 3
+    assert [item['price'] for batch in writes[1:] for item in batch] == (
+        [1, 179.50, 179.50] if first_rate == 50 else [80]
+    )
     live['2030-06-10']['price'] = 250
     syncer.now = lambda: monday.replace(hour=2, minute=14)
     run(service.tick_thursday_schedule(weekday=0))
-    assert len(writes) == 1
+    assert len(writes) == initial_count
     syncer.now = lambda: monday.replace(hour=2, minute=15)
     run(service.tick_thursday_schedule(weekday=0))
-    assert [item['price'] for item in writes[1]] == ([120, 200, 200] if first_rate == 50 else [120])
+    assert [item['price'] for batch in writes[initial_count:] for item in batch] == (
+        [120, 200, 200] if first_rate == 50 else [120]
+    )
     live['2030-06-12']['price'] = 275
     syncer.now = lambda: monday.replace(hour=9, minute=30) if custom_schedule else monday.replace(hour=17)
     run(service.tick_thursday_schedule(weekday=0))
     assert [item['price'] for item in live.values()] == [250, 200, 275]
     assert [item['minimumStay'] for item in live.values()] == [2, 2, 2]
     run(service.tick_thursday_schedule(weekday=0))
-    assert len(writes) == 3
+    assert len(writes) == (6 if first_rate == 50 else 4)

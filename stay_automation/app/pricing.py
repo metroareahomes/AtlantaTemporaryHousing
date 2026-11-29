@@ -578,7 +578,23 @@ class PricingSimulator:
                 record.update(phase=phase, listing_id=listing_id, start=start, end=end, owner=owner)
             self.db.set_setting(key, json.dumps(record))
             try:
-                await self.s.hostaway.apply_calendar_intervals(listing_id, intervals)
+                arrival = next(day for day in calendar if day['date'] == start)
+                if str(arrival.get('minimumStay')) != '3':
+                    await self.s.hostaway.apply_calendar_intervals(listing_id, [
+                        {'startDate': start, 'endDate': start, 'minimumStay': 3},
+                    ])
+                    arrival, = await self.s.hostaway.pricing_calendar(listing_id, start, start)
+                    if str(arrival.get('minimumStay')) != '3':
+                        raise ValueError
+                await self.s.hostaway.apply_calendar_intervals(listing_id, [
+                    {key: value for key, value in intervals[0].items() if key != 'minimumStay'},
+                ])
+                arrival, = await self.s.hostaway.pricing_calendar(listing_id, start, start)
+                if (money(arrival['price']) != money(intervals[0]['price'])
+                        or str(arrival.get('minimumStay')) != '3'):
+                    raise ValueError
+                if len(intervals) > 1:
+                    await self.s.hostaway.apply_calendar_intervals(listing_id, intervals[1:])
                 after = await self.s.hostaway.pricing_calendar(listing_id, start, end)
                 actual = {day['date']: day for day in after}
                 if len(after) != 3 or any(
@@ -601,12 +617,13 @@ class PricingSimulator:
         prefix = 'pricing_wright_trial_' if weekday == 3 else 'pricing_monday_special_'
         special_day = DAYS[weekday]
         schedules = {owner: self.thursday_schedule(owner, weekday=weekday) for owner in ('Mike', 'Kurt')}
+        latest_start = local.date() + timedelta(days=int(weekday == 0 and local.weekday() == 6))
         async with self._lock:
             records = self.db.query(
                 "SELECT key,value FROM settings WHERE key GLOB ? AND "
                 "json_extract(value, '$.start') <= ? AND "
                 "json_extract(value, '$.status') IN ('verified', 'attempted')",
-                (prefix + '*', local.date().isoformat()),
+                (prefix + '*', latest_start.isoformat()),
             )
             for entry in records:
                 record = json.loads(entry['value'])
@@ -619,7 +636,8 @@ class PricingSimulator:
                     offset = 0
                     end_clock = config.get('end_clock', MONDAY_END)
                 end_date = datetime.fromisoformat(start).date() + timedelta(days=offset)
-                if (local.date(), local.strftime('%H:%M')) < (end_date, end_clock):
+                if (record['status'] == 'verified'
+                        and (local.date(), local.strftime('%H:%M')) < (end_date, end_clock)):
                     continue
                 try:
                     listing_id = record['listing_id']
@@ -634,7 +652,8 @@ class PricingSimulator:
                         changes = {}
                         written_price = item['price']
                         prior_price = record.get('prior_prices', {}).get(date, written_price)
-                        if money(day['price']) in (money(written_price), money(prior_price)):
+                        if (money(day['price']) != money(before['current'])
+                                and money(day['price']) in (money(written_price), money(prior_price))):
                             changes['price'] = float(money(before['current']))
                         minimum = before['minimum_stay']
                         if ('minimumStay' in item and str(day.get('minimumStay')) == str(item['minimumStay'])
@@ -642,12 +661,18 @@ class PricingSimulator:
                             changes['minimumStay'] = int(minimum)
                         if changes:
                             updates.append({'startDate': date, 'endDate': date, **changes})
-                    if updates:
-                        await self.s.hostaway.apply_calendar_intervals(listing_id, updates)
+                    # Remove other discounts before releasing the arrival minimum.
+                    for batch in (
+                        [item for item in updates if item['startDate'] != start],
+                        [item for item in updates if item['startDate'] == start],
+                    ):
+                        if not batch:
+                            continue
+                        await self.s.hostaway.apply_calendar_intervals(listing_id, batch)
                         after = {day['date']: day for day in await self.s.hostaway.pricing_calendar(
                             listing_id, start, record['end']
                         )}
-                        for item in updates:
+                        for item in batch:
                             day = after[item['startDate']]
                             if ('price' in item and money(day['price']) != money(item['price'])) or (
                                 'minimumStay' in item and str(day['minimumStay']) != str(item['minimumStay'])

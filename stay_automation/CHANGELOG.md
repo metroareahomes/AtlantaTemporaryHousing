@@ -1,3 +1,7 @@
+## 0.6.100
+
+- Verify the arrival minimum before discounting any night and promptly unwind partial special updates.
+
 ## 0.6.99
 
 - Hold the departure night for extension markups, backfill eligible holds from the existing queue, and release holds and markups at checkout.
