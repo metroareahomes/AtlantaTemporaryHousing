@@ -1,3 +1,7 @@
+## 0.6.112
+
+- Enable the 111 Bentley monthly discount pilot by default on Home Assistant so a normal app update activates it.
+
 ## 0.6.111
 
 - Add the 111 Bentley pilot for pausing the monthly discount during stays originally booked for fewer than 30 nights.
