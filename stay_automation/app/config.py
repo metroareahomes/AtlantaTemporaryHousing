@@ -23,6 +23,7 @@ class Settings:
     default_checkout_hour: int = 10
     extension_ai_api_key: str = ""
     bentley_monthly_discount_pilot: bool = False
+    portfolio_monthly_discount: bool = False
 
 
 def _load_dotenv(path: Path) -> None:
@@ -48,6 +49,7 @@ def load_settings() -> Settings:
             is_addon=True,
             extension_ai_api_key=str(options.get("extension_ai_api_key", "")),
             bentley_monthly_discount_pilot=options.get("bentley_monthly_discount_pilot", True) is True,
+            portfolio_monthly_discount=options.get("portfolio_monthly_discount", True) is True,
         )
 
     _load_dotenv(Path(".env"))

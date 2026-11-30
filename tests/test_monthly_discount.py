@@ -47,7 +47,7 @@ class Hostaway:
 
 
 def pilot():
-    settings = SimpleNamespace(bentley_monthly_discount_pilot=True,
+    settings = SimpleNamespace(bentley_monthly_discount_pilot=True, portfolio_monthly_discount=False,
                                default_checkin_hour=15, default_checkout_hour=10)
     syncer = SimpleNamespace(db=DB(":memory:"), hostaway=Hostaway(), tz=TZ,
                              settings=settings, time=datetime(2030, 1, 2, 14, tzinfo=TZ))
@@ -140,3 +140,54 @@ def test_client_updates_only_the_monthly_discount_and_requests_airbnb_export():
         ("PUT", f"/v1/listings/{LISTING_ID}", {"monthlyDiscount": 1.0}),
         ("POST", f"/v1/listings/{LISTING_ID}/export/airbnb", None),
     ]
+
+
+def test_portfolio_pauses_only_owned_listings_and_restores_each_independently():
+    from app.monthly_discount import STATE_KEY, STATE_PREFIX
+
+    syncer = pilot()
+    syncer.settings.portfolio_monthly_discount = True
+    syncer.time = syncer.time.replace(hour=16)
+    for listing, owner in ((LISTING_ID, "Kurt"), (42, "Mike"), (43, "Mike"), (99, "")):
+        syncer.db.execute("INSERT INTO properties (name, hostaway_listing_id, owner_scope) VALUES (?, ?, ?)",
+                          (str(listing), listing, owner))
+
+    class Portfolio(Hostaway):
+        rates = {LISTING_ID: 1, 42: .90, 43: .85, 99: .90}
+        owners = {42: "Mike", 43: "Mike", 99: ""}
+
+        async def reservations(self, since, *, arriving_by):
+            assert arriving_by == "2030-01-02"
+            return self.stays
+
+        async def listing_details(self, listing_id):
+            return {"listingTags": [self.owners[listing_id]]}
+
+        async def monthly_discount_multiplier(self, listing_id):
+            return self.rates[listing_id]
+
+        async def set_monthly_discount_multiplier(self, listing_id, multiplier):
+            self.rates[listing_id] = multiplier
+            self.events.append((listing_id, multiplier))
+
+        async def export_listing_to_airbnb(self, listing_id):
+            self.events.append((listing_id, "export"))
+
+    hostaway = syncer.hostaway = Portfolio()
+    short_stay = hostaway.stays[0]
+    hostaway.stays += [
+        dict(short_stay, id=str(listing), listingMapId=str(listing)) for listing in (42, 43, 99)
+    ]
+    syncer.db.set_setting(STATE_KEY, "paused")
+    asyncio.run(reconcile_monthly_discount(syncer))
+    assert hostaway.events == [(42, 1)]
+    assert syncer.db.get_setting(f"{STATE_PREFIX}{LISTING_ID}") == "paused"
+
+    hostaway.stays[1]["status"] = "cancelled"
+    asyncio.run(reconcile_monthly_discount(syncer))
+    assert hostaway.events == [(42, 1), (42, .90)]
+    assert hostaway.rates == {LISTING_ID: 1, 42: .90, 43: .85, 99: .90}
+
+    hostaway.stays[0]["status"] = "cancelled"
+    asyncio.run(reconcile_monthly_discount(syncer))
+    assert hostaway.events[-2:] == [(LISTING_ID, .90), (LISTING_ID, "export")]
