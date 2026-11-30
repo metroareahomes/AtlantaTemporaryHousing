@@ -1,3 +1,7 @@
+## 0.6.117
+
+- Add Mike’s Extend My Stay link under Direct booking.
+
 ## 0.6.116
 
 - Complete the approved 30-night discount disclosure on active Kurt and Mike Airbnb and Vrbo listings.
