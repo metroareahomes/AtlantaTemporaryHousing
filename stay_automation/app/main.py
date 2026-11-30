@@ -18,6 +18,7 @@ from .extension_live import run_extension_live
 from .hostaway import HostawayClient
 from .holiday_calendar import reconcile_holidays
 from .locks import LockManager
+from .monthly_discount import reconcile_monthly_discount
 from .property_sheet import PropertySheet
 from .sync import Syncer
 from .web import create_app
@@ -117,7 +118,9 @@ def build():
     async def scheduler() -> None:
         # One chain so the startup sync finishes before the periodic loops begin.
         await run_logged("startup", startup, db)
+        await run_logged("monthly_discount", lambda: reconcile_monthly_discount(syncer), db)
         await asyncio.gather(
+            every(1, "monthly_discount", lambda: reconcile_monthly_discount(syncer), db),
             every(settings.sync_minutes, "sync", sync_with_alerts, db),
             every(settings.lock_discovery_minutes, "lock_discovery", discover, db),
             every(LOCK_TICK_MINUTES, "lock_automation", locks.tick, db),

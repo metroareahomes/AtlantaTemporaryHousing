@@ -22,6 +22,7 @@ class Settings:
     default_checkin_hour: int = 15
     default_checkout_hour: int = 10
     extension_ai_api_key: str = ""
+    bentley_monthly_discount_pilot: bool = False
 
 
 def _load_dotenv(path: Path) -> None:
@@ -46,6 +47,7 @@ def load_settings() -> Settings:
             db_path="/data/stay.db",
             is_addon=True,
             extension_ai_api_key=str(options.get("extension_ai_api_key", "")),
+            bentley_monthly_discount_pilot=options.get("bentley_monthly_discount_pilot") is True,
         )
 
     _load_dotenv(Path(".env"))
