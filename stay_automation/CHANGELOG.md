@@ -1,3 +1,7 @@
+## 0.6.116
+
+- Complete the approved 30-night discount disclosure on active Kurt and Mike Airbnb and Vrbo listings.
+
 ## 0.6.115
 
 - Repair copied 0% rates on Kurt and Mike listings and register qualifying active pauses for checkout restoration.

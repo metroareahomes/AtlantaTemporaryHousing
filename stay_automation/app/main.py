@@ -17,6 +17,7 @@ from .extension_inquiry import discover_website_inquiries, run_inquiries
 from .extension_live import run_extension_live
 from .hostaway import HostawayClient
 from .holiday_calendar import reconcile_holidays
+from .listing_disclosure import rollout_disclosure
 from .locks import LockManager
 from .monthly_discount import reconcile_monthly_discount
 from .property_sheet import PropertySheet
@@ -122,11 +123,26 @@ def build():
         await run_logged("monthly_discount", reconcile, db)
         await every(1, "monthly_discount", reconcile, db)
 
+    async def listing_disclosures() -> None:
+        if not settings.is_addon:
+            return
+        complete = False
+
+        async def run_batch():
+            nonlocal complete
+            complete = await rollout_disclosure(syncer)
+
+        while not complete:
+            await run_logged("listing_disclosure", run_batch, db)
+            if not complete:
+                await asyncio.sleep(60)
+
     async def scheduler() -> None:
         # One chain so the startup sync finishes before the periodic loops begin.
         await run_logged("startup", startup, db)
         await asyncio.gather(
             monthly_discounts(),
+            listing_disclosures(),
             every(settings.sync_minutes, "sync", sync_with_alerts, db),
             every(settings.lock_discovery_minutes, "lock_discovery", discover, db),
             every(LOCK_TICK_MINUTES, "lock_automation", locks.tick, db),
