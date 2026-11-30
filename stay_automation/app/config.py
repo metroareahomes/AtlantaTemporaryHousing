@@ -47,7 +47,7 @@ def load_settings() -> Settings:
             db_path="/data/stay.db",
             is_addon=True,
             extension_ai_api_key=str(options.get("extension_ai_api_key", "")),
-            bentley_monthly_discount_pilot=options.get("bentley_monthly_discount_pilot") is True,
+            bentley_monthly_discount_pilot=options.get("bentley_monthly_discount_pilot", True) is True,
         )
 
     _load_dotenv(Path(".env"))
