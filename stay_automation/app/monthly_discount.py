@@ -1,5 +1,6 @@
 """Pause shared monthly discounts during originally short stays."""
 
+import json
 from datetime import date, datetime, timedelta
 
 from .alerts import OWNERS, owner_tag
@@ -10,6 +11,8 @@ ENABLED_RATE = 0.90
 PAUSED_RATE = 1.0
 STATE_KEY = "bentley_monthly_discount_state"
 STATE_PREFIX = "monthly_discount_state:"
+REPAIR_SCOPE_KEY = "monthly_discount_bulk_copy_repair_scope"
+REPAIR_PREFIX = "monthly_discount_bulk_copy_repaired:"
 
 
 def record_original_nights(db, raw):
@@ -80,6 +83,16 @@ async def reconcile_monthly_discount(syncer):
     db = syncer.db
     portfolio = syncer.settings.portfolio_monthly_discount
     enabled = portfolio_listing_ids(db) if portfolio else set()
+    repair_pending = set()
+    if enabled:
+        repair_scope = db.get_setting(REPAIR_SCOPE_KEY)
+        if repair_scope is None:
+            repair_scope = json.dumps(sorted(enabled))
+            db.set_setting(REPAIR_SCOPE_KEY, repair_scope)
+        repair_pending = {
+            listing_id for listing_id in enabled.intersection(json.loads(repair_scope))
+            if db.get_setting(f"{REPAIR_PREFIX}{listing_id}") != "1"
+        }
     if syncer.settings.bentley_monthly_discount_pilot:
         enabled.add(LISTING_ID)
     managed = {
@@ -116,10 +129,10 @@ async def reconcile_monthly_discount(syncer):
             if datetime.fromisoformat(stay["check_in_at"]) <= now < datetime.fromisoformat(stay["check_out_at"]):
                 active.setdefault(int(listing), []).append((raw, stay["id"]))
 
-    for listing_id in sorted((active.keys() | managed.keys()) - incomplete):
+    for listing_id in sorted((active.keys() | managed.keys() | repair_pending) - incomplete):
         try:
             await reconcile_listing(syncer, listing_id, active.get(listing_id, []),
-                                    managed.get(listing_id, ""))
+                                    managed.get(listing_id, ""), repair=listing_id in repair_pending)
         except Exception as exc:
             db.log("pricing.monthly_discount_failed",
                    f"Listing {listing_id}: monthly discount could not reconcile ({type(exc).__name__}).",
@@ -128,7 +141,7 @@ async def reconcile_monthly_discount(syncer):
                 raise
 
 
-async def reconcile_listing(syncer, listing_id, stays, state):
+async def reconcile_listing(syncer, listing_id, stays, state, *, repair=False):
     db = syncer.db
     hostaway = syncer.hostaway
     should_pause = False
@@ -146,9 +159,9 @@ async def reconcile_listing(syncer, listing_id, stays, state):
             should_pause = True
             break
 
-    if not should_pause and (not state or unknown):
+    if not should_pause and (unknown or (not state and not repair)):
         return
-    if should_pause and state == "paused":
+    if should_pause and state == "paused" and not repair:
         return
 
     # Verify live ownership before claiming a new listing. The pilot listing was
@@ -163,13 +176,20 @@ async def reconcile_listing(syncer, listing_id, stays, state):
 
     wanted = PAUSED_RATE if should_pause else ENABLED_RATE
     current = await hostaway.monthly_discount_multiplier(listing_id)
-    if (not state and current != ENABLED_RATE) or current not in {ENABLED_RATE, PAUSED_RATE}:
+    repair_key = f"{REPAIR_PREFIX}{listing_id}"
+    if (not state and not repair and current != ENABLED_RATE) or current not in {ENABLED_RATE, PAUSED_RATE}:
         warning = f"monthly_discount_unexpected_rate:{listing_id}"
         if db.get_setting(warning) != str(current):
             db.log("pricing.monthly_discount_skipped",
-                   f"Listing {listing_id}: found a different rate from the expected 10% monthly discount.",
+                   f"Listing {listing_id}: found a {100 * (1 - current):g}% monthly discount; left it unchanged.",
                    level="warning")
             db.set_setting(warning, str(current))
+        if repair:
+            db.set_setting(repair_key, "1")
+        return
+
+    if repair and current == wanted and (state == "paused" or (not state and not should_pause)):
+        db.set_setting(repair_key, "1")
         return
 
     # Save the transition before writing so a restart can retry a pending export.
@@ -181,6 +201,9 @@ async def reconcile_listing(syncer, listing_id, stays, state):
             raise ValueError("Hostaway did not save the requested discount")
     if export_airbnb:
         await hostaway.export_listing_to_airbnb(listing_id)
-    db.set_setting(state_key, "paused" if should_pause else "")
+    settings = {state_key: "paused" if should_pause else ""}
+    if repair:
+        settings[repair_key] = "1"
+    db.set_settings(settings)
     action = "paused at 0%" if should_pause else "restored to 10%"
     db.log("pricing.monthly_discount", f"Listing {listing_id}: monthly discount {action}.")
