@@ -232,6 +232,9 @@ class HostawayClient:
         await self._request("POST", f"/listings/{listing_id}/export/airbnb", retry_transient=False,
                             allow_empty=True)
 
+    async def reservation_logs(self, reservation_id: int) -> list[dict[str, Any]]:
+        return await self._paged(f"/reservations/{reservation_id}/logs", {})
+
     async def reservation(self, reservation_id: int) -> dict[str, Any]:
         body = await self._request("GET", f"/reservations/{reservation_id}", params={"includeResources": 1})
         return body["result"]
