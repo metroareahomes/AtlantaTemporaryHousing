@@ -105,8 +105,11 @@ class HostawayClient:
                 return results
             offset += PAGE_SIZE
 
-    async def listings(self) -> list[dict[str, Any]]:
-        return await self._paged("/listings", {"includeResources": 1})
+    async def listings(self, *, active_only: bool = False) -> list[dict[str, Any]]:
+        params = {"includeResources": 1}
+        if active_only:
+            params["specialStatus[]"] = "active"
+        return await self._paged("/listings", params)
 
     async def listing_details(self, listing_id: int) -> dict[str, Any]:
         """Read and verify a listing, including its owner tags."""
@@ -231,6 +234,13 @@ class HostawayClient:
     async def set_monthly_discount_multiplier(self, listing_id: int, multiplier: float) -> None:
         await self._request("PUT", f"/listings/{listing_id}", json={"monthlyDiscount": multiplier},
                             retry_transient=False)
+
+    async def update_listing_descriptions(self, listing_id: int, changes: dict[str, str]) -> None:
+        if not changes or not changes.keys() <= {
+            "airbnbSummary", "airbnbSpace", "homeawayPropertyDescription",
+        }:
+            raise HostawayError("Unexpected listing description fields")
+        await self._request("PUT", f"/listings/{listing_id}", json=changes, retry_transient=False)
 
     async def export_listing_to_airbnb(self, listing_id: int) -> None:
         await self._request("POST", f"/listings/{listing_id}/export/airbnb", retry_transient=False,
