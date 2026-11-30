@@ -1,3 +1,7 @@
+## 0.6.115
+
+- Repair copied 0% rates on Kurt and Mike listings and register qualifying active pauses for checkout restoration.
+
 ## 0.6.114
 
 - Pause the configured 10% monthly discount during qualifying active stays for Kurt and Mike properties, including existing reservations.

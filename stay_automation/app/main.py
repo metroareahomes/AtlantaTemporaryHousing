@@ -115,12 +115,18 @@ def build():
         await climate.refresh()
         await climate.check_batteries()
 
+    async def monthly_discounts() -> None:
+        async def reconcile():
+            await reconcile_monthly_discount(syncer)
+
+        await run_logged("monthly_discount", reconcile, db)
+        await every(1, "monthly_discount", reconcile, db)
+
     async def scheduler() -> None:
         # One chain so the startup sync finishes before the periodic loops begin.
         await run_logged("startup", startup, db)
-        await run_logged("monthly_discount", lambda: reconcile_monthly_discount(syncer), db)
         await asyncio.gather(
-            every(1, "monthly_discount", lambda: reconcile_monthly_discount(syncer), db),
+            monthly_discounts(),
             every(settings.sync_minutes, "sync", sync_with_alerts, db),
             every(settings.lock_discovery_minutes, "lock_discovery", discover, db),
             every(LOCK_TICK_MINUTES, "lock_automation", locks.tick, db),

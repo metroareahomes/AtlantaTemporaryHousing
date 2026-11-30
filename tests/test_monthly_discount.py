@@ -191,3 +191,51 @@ def test_portfolio_pauses_only_owned_listings_and_restores_each_independently():
     hostaway.stays[0]["status"] = "cancelled"
     asyncio.run(reconcile_monthly_discount(syncer))
     assert hostaway.events[-2:] == [(LISTING_ID, .90), (LISTING_ID, "export")]
+
+
+def test_bulk_copy_repair_registers_existing_zero_and_restores_only_verified_listings():
+    from app.monthly_discount import REPAIR_PREFIX, STATE_PREFIX
+
+    syncer = pilot()
+    syncer.settings.portfolio_monthly_discount = True
+    syncer.settings.bentley_monthly_discount_pilot = False
+    syncer.time = syncer.time.replace(hour=16)
+    for listing in (41, 42, 43, 44):
+        syncer.db.execute("INSERT INTO properties (name, hostaway_listing_id, owner_scope) VALUES (?, ?, ?)",
+                          (str(listing), listing, "Mike"))
+
+    class Portfolio(Hostaway):
+        rates = {41: 1, 42: 1, 43: 1, 44: .85}
+
+        async def reservations(self, since, *, arriving_by):
+            return self.stays
+
+        async def listing_details(self, listing_id):
+            return {"listingTags": ["Mike"]}
+
+        async def monthly_discount_multiplier(self, listing_id):
+            return self.rates[listing_id]
+
+        async def set_monthly_discount_multiplier(self, listing_id, multiplier):
+            self.rates[listing_id] = multiplier
+            self.events.append((listing_id, multiplier))
+
+    hostaway = syncer.hostaway = Portfolio()
+    hostaway.stays = [
+        dict(hostaway.stays[0], listingMapId="41", id="2"),
+        dict(hostaway.stays[0], listingMapId="43", id="1", status="modified"),
+    ]
+    asyncio.run(reconcile_monthly_discount(syncer))
+    assert hostaway.events == [(42, .90)]
+    assert syncer.db.get_setting(f"{STATE_PREFIX}41") == "paused"
+    assert syncer.db.get_setting(f"{REPAIR_PREFIX}43") is None
+    assert hostaway.rates == {41: 1, 42: .90, 43: 1, 44: .85}
+
+    hostaway.stays[0]["status"] = "cancelled"
+    asyncio.run(reconcile_monthly_discount(syncer))
+    assert hostaway.events == [(42, .90), (41, .90)]
+    assert syncer.db.get_setting(f"{STATE_PREFIX}41") == ""
+
+    hostaway.rates[42] = 1
+    asyncio.run(reconcile_monthly_discount(syncer))
+    assert hostaway.rates[42] == 1  # The one-time repair does not overwrite a later edit.
