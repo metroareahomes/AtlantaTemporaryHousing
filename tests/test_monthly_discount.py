@@ -86,3 +86,36 @@ def test_qualifying_or_unknown_original_stay_does_not_pause(status, departure):
     syncer.hostaway.stays[0].update(status=status, departureDate=departure)
     asyncio.run(reconcile_monthly_discount(syncer))
     assert syncer.hostaway.events == []
+
+
+def test_client_updates_only_the_monthly_discount_and_requests_airbnb_export():
+    import json
+
+    import httpx
+
+    from app.hostaway import HostawayClient
+
+    calls = []
+
+    def respond(request):
+        calls.append((request.method, request.url.path, json.loads(request.content) if request.content else None))
+        if request.method == "GET":
+            return httpx.Response(200, json={"status": "success", "result": {
+                "id": str(LISTING_ID), "monthlyDiscount": 0.90,
+            }})
+        return httpx.Response(200, json={"status": "success"})
+
+    async def run():
+        async with httpx.AsyncClient(base_url="https://api.hostaway.com/v1",
+                                     transport=httpx.MockTransport(respond)) as http:
+            client = HostawayClient("account", "secret", load_token=lambda: "token", http=http)
+            assert await client.monthly_discount_multiplier(LISTING_ID) == 0.90
+            await client.set_monthly_discount_multiplier(LISTING_ID, 1.0)
+            await client.export_listing_to_airbnb(LISTING_ID)
+
+    asyncio.run(run())
+    assert calls == [
+        ("GET", f"/v1/listings/{LISTING_ID}", None),
+        ("PUT", f"/v1/listings/{LISTING_ID}", {"monthlyDiscount": 1.0}),
+        ("POST", f"/v1/listings/{LISTING_ID}/export/airbnb", None),
+    ]
