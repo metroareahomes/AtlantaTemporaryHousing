@@ -210,9 +210,27 @@ class HostawayClient:
         return await self._paged("/reservations", {"dateType": "creation", "startDate": created_from,
                                                   "latestActivityStart": created_from})
 
-    async def reservations(self, departing_from: str) -> list[dict[str, Any]]:
+    async def reservations(self, departing_from: str, *, listing_id: int | None = None) -> list[dict[str, Any]]:
         """All reservations that depart on or after the given date (YYYY-MM-DD)."""
-        return await self._paged("/reservations", {"departureStartDate": departing_from, "includeResources": 1})
+        params = {"departureStartDate": departing_from, "includeResources": 1}
+        if listing_id is not None:
+            params["listingId"] = listing_id
+        return await self._paged("/reservations", params)
+
+    async def monthly_discount_multiplier(self, listing_id: int) -> float:
+        body = await self._request("GET", f"/listings/{listing_id}")
+        listing = body.get("result") or {}
+        if str(listing.get("id")) != str(listing_id) or listing.get("monthlyDiscount") is None:
+            raise HostawayError("Could not verify the listing's monthly discount")
+        return float(listing["monthlyDiscount"])
+
+    async def set_monthly_discount_multiplier(self, listing_id: int, multiplier: float) -> None:
+        await self._request("PUT", f"/listings/{listing_id}", json={"monthlyDiscount": multiplier},
+                            retry_transient=False)
+
+    async def export_listing_to_airbnb(self, listing_id: int) -> None:
+        await self._request("POST", f"/listings/{listing_id}/export/airbnb", retry_transient=False,
+                            allow_empty=True)
 
     async def reservation(self, reservation_id: int) -> dict[str, Any]:
         body = await self._request("GET", f"/reservations/{reservation_id}", params={"includeResources": 1})

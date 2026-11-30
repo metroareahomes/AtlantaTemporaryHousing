@@ -464,17 +464,17 @@ def test_staff_save_rejects_bad_input_without_dropping_anyone():
 
     db = DB(":memory:")
     s = Syncer(db, SETTINGS, FakeHostaway(), FakeLock())
-    sid = db.execute("INSERT INTO staff(name, code, active) VALUES('Cleaner', '2468', 1)")
+    sid = db.execute("INSERT INTO staff(name, code, active, owner_scope) VALUES('Cleaner', '2468', 1, 'Kurt')")
     client = TestClient(create_app(s), follow_redirects=False)
 
-    r = client.post("/staff-save", data={f"name_{sid}": "Cleaner", f"code_{sid}": "24x8", f"active_{sid}": "on"})
+    r = client.post("/staff-save", data={"owner": "Kurt", f"name_{sid}": "Cleaner", f"code_{sid}": "24x8", f"active_{sid}": "on"})
     assert r.status_code == 400
     assert db.one("SELECT active, code FROM staff") == {"active": 1, "code": "2468"}  # untouched
 
-    r = client.post("/staff-save", data={f"name_{sid}": "HA-Bob", f"code_{sid}": "2468", f"active_{sid}": "on"})
+    r = client.post("/staff-save", data={"owner": "Kurt", f"name_{sid}": "HA-Bob", f"code_{sid}": "2468", f"active_{sid}": "on"})
     assert r.status_code == 400
 
-    r = client.post("/staff-save", data={f"name_{sid}": "Cleaner", f"code_{sid}": "1357", f"active_{sid}": "on",
+    r = client.post("/staff-save", data={"owner": "Kurt", f"name_{sid}": "Cleaner", f"code_{sid}": "1357", f"active_{sid}": "on",
                                          "name_new": "Handyman", "code_new": "9753", "active_new": "on"})
     assert r.status_code == 303
     assert {x["name"]: x["code"] for x in db.query("SELECT * FROM staff")} == {"Cleaner": "1357", "Handyman": "9753"}
@@ -587,14 +587,14 @@ def test_staff_duplicate_codes_and_names_are_refused():
 
     db = DB(":memory:")
     s = Syncer(db, SETTINGS, FakeHostaway(), FakeLock())
-    a = db.execute("INSERT INTO staff(name, code, active) VALUES('Cleaner', '2468', 1)")
+    a = db.execute("INSERT INTO staff(name, code, active, owner_scope) VALUES('Cleaner', '2468', 1, 'Kurt')")
     db.execute("INSERT INTO staff(name, code, active) VALUES('Old', '1111', 0)")
     client = TestClient(create_app(s), follow_redirects=False)
 
-    same_code = client.post("/staff-save", data={f"name_{a}": "Cleaner", f"code_{a}": "2468", f"active_{a}": "on",
+    same_code = client.post("/staff-save", data={"owner": "Kurt", f"name_{a}": "Cleaner", f"code_{a}": "2468", f"active_{a}": "on",
                                                  "name_new": "Handyman", "code_new": "2468", "active_new": "on"})
     assert same_code.status_code == 400 and "more than one" in same_code.text
-    same_name = client.post("/staff-save", data={f"name_{a}": "Cleaner", f"code_{a}": "2468", f"active_{a}": "on",
+    same_name = client.post("/staff-save", data={"owner": "Kurt", f"name_{a}": "Cleaner", f"code_{a}": "2468", f"active_{a}": "on",
                                                  "name_new": "Old", "code_new": "9999", "active_new": "on"})
     assert same_name.status_code == 400 and "already in the list" in same_name.text
     assert db.one("SELECT COUNT(*) n FROM staff")["n"] == 2

@@ -14,6 +14,7 @@ from .extension_pricing import ExtensionPricing
 from .config import Settings
 from .db import DB, utcnow
 from .matching import match_lock
+from .monthly_discount import record_original_nights
 from .reservations import changes, normalize
 from .alerts import owner_tag
 
@@ -305,6 +306,8 @@ class Syncer:
                         level="warning")
             return []
         raw = await self.hostaway.reservation(reservation_id)
+        if self.settings.bentley_monthly_discount_pilot:
+            record_original_nights(self.db, raw)
         queue_inquiry(self, raw, reservation_id)
         self.db.log("webhook.received", f"Webhook for reservation {reservation_id}")
         what = self.upsert_reservation(raw)

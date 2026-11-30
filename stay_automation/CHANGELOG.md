@@ -1,3 +1,7 @@
+## 0.6.111
+
+- Add the 111 Bentley pilot for pausing the monthly discount during stays originally booked for fewer than 30 nights.
+
 ## 0.6.110
 
 - Open the booking and extension guide from the Direct booking menu.
