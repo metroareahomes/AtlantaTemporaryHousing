@@ -1,3 +1,7 @@
+## 0.6.114
+
+- Pause the configured 10% monthly discount during qualifying active stays for Kurt and Mike properties, including existing reservations.
+
 ## 0.6.113
 
 - Recover original booked dates from Hostaway reservation logs for existing modified stays in the 111 Bentley pilot.

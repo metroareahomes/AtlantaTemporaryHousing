@@ -210,11 +210,15 @@ class HostawayClient:
         return await self._paged("/reservations", {"dateType": "creation", "startDate": created_from,
                                                   "latestActivityStart": created_from})
 
-    async def reservations(self, departing_from: str, *, listing_id: int | None = None) -> list[dict[str, Any]]:
+    async def reservations(self, departing_from: str, *, listing_id: int | None = None,
+                           arriving_by: str | None = None) -> list[dict[str, Any]]:
         """All reservations that depart on or after the given date (YYYY-MM-DD)."""
         params = {"departureStartDate": departing_from, "includeResources": 1}
         if listing_id is not None:
             params["listingId"] = listing_id
+        if arriving_by is not None:
+            params["arrivalEndDate"] = arriving_by
+            params["includeResources"] = 0
         return await self._paged("/reservations", params)
 
     async def monthly_discount_multiplier(self, listing_id: int) -> float:
