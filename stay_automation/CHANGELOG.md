@@ -1,3 +1,7 @@
+## 0.6.113
+
+- Recover original booked dates from Hostaway reservation logs for existing modified stays in the 111 Bentley pilot.
+
 ## 0.6.112
 
 - Enable the 111 Bentley monthly discount pilot by default on Home Assistant so a normal app update activates it.

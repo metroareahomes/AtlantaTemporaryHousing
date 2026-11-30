@@ -28,6 +28,37 @@ def record_original_nights(db, raw):
         db.set_setting(key, str(nights))
 
 
+def original_nights_from_logs(raw, logs):
+    """Reverse date changes to the first confirmation using Hostaway's newest-first audit log."""
+    dates = {field: raw[field] for field in ("arrivalDate", "departureDate")}
+    saw_date_change = False
+    saw_confirmation = False
+    for entry in logs:
+        if entry.get("source") != "reservation":
+            continue
+        field = entry.get("updatedField")
+        previous = entry.get("previousValue")
+        new = entry.get("newValue")
+        if field == "status" and new == "new" and previous != "modified":
+            saw_confirmation = True
+            break
+        if field not in dates:
+            continue
+        if new != dates[field]:
+            return None  # The reservation changed between the snapshot and the log read.
+        if previous:
+            dates[field] = previous
+            saw_date_change = True
+    if not (saw_date_change or saw_confirmation):
+        return None
+    try:
+        nights = (date.fromisoformat(dates["departureDate"]) -
+                  date.fromisoformat(dates["arrivalDate"])).days
+    except (TypeError, ValueError):
+        return None
+    return nights if nights > 0 else None
+
+
 async def reconcile_monthly_discount(syncer):
     db = syncer.db
     hostaway = syncer.hostaway
@@ -45,12 +76,19 @@ async def reconcile_monthly_discount(syncer):
             record_original_nights(db, raw)
             if raw.get("status") not in {"new", "modified"}:
                 continue
-            nights = db.get_setting(f'bentley_original_nights:{raw["id"]}')
-            if nights is None or int(nights) >= 30:
-                continue
             stay = normalize(raw, syncer.tz, syncer.settings.default_checkin_hour,
                              syncer.settings.default_checkout_hour)
-            if datetime.fromisoformat(stay["check_in_at"]) <= now < datetime.fromisoformat(stay["check_out_at"]):
+            if not datetime.fromisoformat(stay["check_in_at"]) <= now < datetime.fromisoformat(stay["check_out_at"]):
+                continue
+            key = f'bentley_original_nights:{stay["id"]}'
+            saved_nights = db.get_setting(key)
+            nights = int(saved_nights) if saved_nights is not None else None
+            if nights is None:
+                history = await hostaway.reservation_logs(stay["id"])
+                nights = original_nights_from_logs(raw, history)
+                if nights is not None:
+                    db.set_setting(key, str(nights))
+            if nights is not None and nights < 30:
                 should_pause = True
 
     if not should_pause and not state:

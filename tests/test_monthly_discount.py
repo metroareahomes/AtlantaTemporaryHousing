@@ -16,6 +16,7 @@ class Hostaway:
         self.rate = .90
         self.events = []
         self.fail_export = False
+        self.logs = []
         self.stays = [{
             "id": "1", "listingMapId": str(LISTING_ID), "status": "new",
             "arrivalDate": "2030-01-02", "departureDate": "2030-01-22",
@@ -24,6 +25,10 @@ class Hostaway:
     async def reservations(self, since, *, listing_id):
         assert listing_id == LISTING_ID
         return self.stays
+
+    async def reservation_logs(self, reservation_id):
+        assert reservation_id == 1
+        return self.logs
 
     async def monthly_discount_multiplier(self, listing_id):
         assert listing_id == LISTING_ID
@@ -86,6 +91,22 @@ def test_qualifying_or_unknown_original_stay_does_not_pause(status, departure):
     syncer.hostaway.stays[0].update(status=status, departureDate=departure)
     asyncio.run(reconcile_monthly_discount(syncer))
     assert syncer.hostaway.events == []
+
+
+def test_existing_modified_stays_are_classified_from_original_dates():
+    for original_departure, expected in (("2030-01-22", [1, "export"]), ("2030-02-10", [])):
+        syncer = pilot()
+        syncer.time = syncer.time.replace(hour=16)
+        syncer.hostaway.stays[0].update(status="modified", departureDate="2030-02-02")
+        syncer.hostaway.logs = [
+            {"source": "reservation", "updatedField": "departureDate", "previousValue": original_departure,
+             "newValue": "2030-02-02"},
+            {"source": "reservation", "updatedField": "status", "previousValue": "pending", "newValue": "new"},
+            {"source": "reservation", "updatedField": "departureDate", "previousValue": "2030-04-15",
+             "newValue": original_departure},
+        ]
+        asyncio.run(reconcile_monthly_discount(syncer))
+        assert syncer.hostaway.events == expected
 
 
 def test_client_updates_only_the_monthly_discount_and_requests_airbnb_export():
