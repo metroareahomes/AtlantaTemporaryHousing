@@ -1,3 +1,7 @@
+## 0.6.125
+
+- Use 15% channel markup for Airbnb and Vrbo extension pricing by default. Existing reservation and listing overrides take precedence.
+
 ## 0.6.124
 
 - Refresh booked rent and recorded discounts before the overnight seven-night extension reprice.

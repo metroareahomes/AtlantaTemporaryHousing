@@ -240,9 +240,7 @@ class ExtensionPricing:
             settings = getattr(getattr(self.s, "settings", None), "extension_booking_markups", "{}")
             booking_markups = json.loads(settings or "{}")
             listing_key = f"listing:{reservation.get('listingMapId')}:{channel}"
-            configured = booking_markups.get(str(reservation_id), booking_markups.get(listing_key))
-            if configured is None:
-                raise ValueError("Original channel markup is unavailable for this reservation")
+            configured = booking_markups.get(str(reservation_id), booking_markups.get(listing_key, 15))
             markup = Decimal(str(configured))
             if not markup.is_finite() or markup <= -100:
                 raise ValueError("Invalid original channel markup")

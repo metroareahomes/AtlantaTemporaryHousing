@@ -1,5 +1,5 @@
 name: Stay Automation
-version: "0.6.124"
+version: "0.6.125"
 slug: stay_automation
 description: Hostaway reservations drive Schlage lock codes and Honeywell thermostats
 arch:
