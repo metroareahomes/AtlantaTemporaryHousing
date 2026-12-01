@@ -220,6 +220,7 @@ class PricingSimulator:
         self.s, self.db = syncer, syncer.db
         self._lock = asyncio.Lock()
         self._last_attempt = None
+        self._cleanup_retry_at = {}
 
     async def preview(self, at, *, manual=None):
         if self._lock.locked():
@@ -652,6 +653,8 @@ class PricingSimulator:
                 (prefix + '*', latest_start.isoformat()),
             )
             for entry in records:
+                if local.timestamp() < self._cleanup_retry_at.get(entry['key'], 0):
+                    continue
                 record = json.loads(entry['value'])
                 start = record['start']
                 config = schedules.get(record.get('owner'), {})
@@ -669,8 +672,9 @@ class PricingSimulator:
                 if (record['status'] == 'verified' and not obsolete_allocation
                         and (local.date(), local.strftime('%H:%M')) < (end_date, end_clock)):
                     continue
+                listing_id = record['listing_id']
+                stage = 'reading the calendar'
                 try:
-                    listing_id = record['listing_id']
                     calendar = await self.s.hostaway.pricing_calendar(listing_id, start, record['end'])
                     current = {row['date']: row for row in calendar}
                     original = {row['date']: row for row in record['before']}
@@ -699,7 +703,9 @@ class PricingSimulator:
                     ):
                         if not batch:
                             continue
+                        stage = 'restoring calendar values'
                         await self.s.hostaway.apply_calendar_intervals(listing_id, batch)
+                        stage = 'verifying restored calendar values'
                         after = {day['date']: day for day in await self.s.hostaway.pricing_calendar(
                             listing_id, start, record['end']
                         )}
@@ -709,8 +715,14 @@ class PricingSimulator:
                                 'minimumStay' in item and str(day['minimumStay']) != str(item['minimumStay'])
                             ):
                                 raise ValueError('Restore not verified')
+                    self._cleanup_retry_at.pop(entry['key'], None)
                     record['status'] = 'closed'
                     self.db.set_setting(entry['key'], json.dumps(record))
                     self.db.log(f'pricing.{special_day.lower()}_special', f'Listing {listing_id}: {special_day} Special ended.')
-                except Exception:
-                    self.db.log(f'pricing.{special_day.lower()}_special', f'Listing {listing_id}: cleanup could not be verified; will retry.')
+                except Exception as exc:
+                    self._cleanup_retry_at[entry['key']] = self.s.now().timestamp() + 300
+                    status = re.match(r"^(?:GET|PUT) /[^ ]+: (HTTP [0-9]{3})", str(exc))
+                    reason = status[1] if status else type(exc).__name__
+                    self.db.log(f'pricing.{special_day.lower()}_special',
+                                f'Listing {listing_id}: cleanup failed while {stage} ({reason}). '
+                                'Will retry in five minutes.', level='warning')

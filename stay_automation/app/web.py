@@ -922,12 +922,16 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
                     kinds=kinds, properties=properties, property_id=selected_property)
 
     @app.post("/sync")
-    async def sync_now():
-        await syncer.import_listings()
-        await syncer.discover_locks()
-        changed = await syncer.sync_reservations()
-        db.log("sync.manual", f"Manual sync: {changed} reservations changed")
-        return _done(".", f"Sync finished: {changed} reservation{'' if changed == 1 else 's'} changed")
+    async def sync_now(owner: str = Form("")):
+        if owner and owner not in EXTENSION_OWNERS:
+            raise HTTPException(400, "Choose Mike, Kurt, or all homes.")
+        if syncer.manual_sync_lock.locked():
+            return _done(".", "A Hostaway sync is already running.")
+        changed = await syncer.manual_sync(owner)
+        scope = f"{owner}’s homes" if owner else "All homes"
+        db.log("sync.manual", f"{scope}: {changed} reservations changed")
+        destination = ".?" + urlencode({"owner": owner}) if owner else "."
+        return _done(destination, f"{scope} synced: {changed} reservation{'' if changed == 1 else 's'} changed")
 
     @app.post("/lock-refresh")
     async def lock_refresh(property_id: int = Form(...), show: str = Form("attention"),

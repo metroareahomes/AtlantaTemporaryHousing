@@ -35,6 +35,7 @@ class Syncer:
         self.ha = ha
         self.tz = ZoneInfo(settings.timezone)
         self._code_key = self._secret("code_hash_key")
+        self.manual_sync_lock = asyncio.Lock()
         self.on_thermostats = None  # ClimateManager.tick_property; set from main
         self._thermostat_wake: set[int] = set()
         self.temperature_pauses = None
@@ -55,10 +56,12 @@ class Syncer:
 
     # ---- properties -------------------------------------------------------
 
-    async def import_listings(self) -> int:
-        listings = await self.hostaway.listings()
+    async def import_listings(self, *, listings: list[dict[str, Any]] | None = None) -> int:
+        if listings is None:
+            listings = await self.hostaway.listings()
         added = 0
         for listing in listings:
+            listing_owner = owner_tag(listing)
             hostaway_name = listing.get("internalListingName") or listing.get("name") or str(listing["id"])
             address = listing.get("address") or listing.get("street")
             existing = self.db.one(
@@ -75,9 +78,9 @@ class Syncer:
                     (listing["id"], hostaway_name, hostaway_name, address),
                 )
                 added += 1
-            owner = owner_tag(listing)
-            if owner is not None:
-                self.db.execute("UPDATE properties SET owner_scope=? WHERE hostaway_listing_id=?", (owner, listing['id']))
+            if listing_owner is not None:
+                self.db.execute("UPDATE properties SET owner_scope=? WHERE hostaway_listing_id=?",
+                                (listing_owner, listing["id"]))
         if added:
             self.db.log("properties.imported", f"{added} new properties from Hostaway")
         return added
@@ -261,14 +264,30 @@ class Syncer:
         for property_id in ids:
             await self.on_thermostats(property_id)
 
-    async def sync_reservations(self) -> int:
+    async def manual_sync(self, owner: str) -> int:
+        async with self.manual_sync_lock:
+            listings = await self.hostaway.listings()
+            if owner:
+                listings = [listing for listing in listings if owner_tag(listing) == owner]
+            await self.import_listings(listings=listings)
+            listing_ids = {str(listing["id"]) for listing in listings} if owner else None
+            return await self.sync_reservations(listing_ids=listing_ids, refresh_thermostats=False)
+
+    async def sync_reservations(self, *, listing_ids: set[str] | None = None,
+                                refresh_thermostats: bool = True) -> int:
         since = (self.now().date() - timedelta(days=1)).isoformat()
         changed = 0
+        if listing_ids is not None and not listing_ids:
+            return 0
         for raw in await self.hostaway.reservations(since):
+            if listing_ids is not None and str(raw.get("listingMapId")) not in listing_ids:
+                continue
             if self.upsert_reservation(raw):
                 changed += 1
-        self.db.set_setting("last_sync_at", utcnow())
-        await self.wake_thermostats()
+        if listing_ids is None:
+            self.db.set_setting("last_sync_at", utcnow())
+        if refresh_thermostats:
+            await self.wake_thermostats()
         return changed
 
     async def fix_addon_slug(self) -> bool:
