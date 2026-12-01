@@ -247,12 +247,23 @@ def test_previously_adjusted_night_cannot_be_adjusted_again_after_unblock():
     assert db.query("SELECT rate,tracking FROM extension_rates") == [{"rate": "110", "tracking": 0}]
 
 
+@pytest.mark.parametrize("base_rent, discount_fields", [
+    ("980.00", []),
+    ("1100.00", [
+        {"name": "monthlyDiscount", "type": "discount", "total": "-110.00",
+         "isIncludedInTotalPrice": 1},
+        {"name": "couponDiscount", "type": "discount", "total": "-10.00"},
+        {"name": "oldDiscount", "type": "discount", "total": "-50.00", "isDeleted": 1},
+        {"name": "excludedDiscount", "type": "discount", "total": "-50.00",
+         "isIncludedInTotalPrice": 0},
+    ]),
+])
 @pytest.mark.parametrize("percent, expected", [
     (None, [("2030-06-12", "140.00")]),
     ("0", [("2030-06-12", "140.00")]),
     ("10", [("2030-06-12", "154.00"), ("2030-06-13", "154.00")]),
 ])
-def test_stay_average_only_raises_nights_below_target(percent, expected):
+def test_stay_average_only_raises_nights_below_target(percent, expected, base_rent, discount_fields):
     class Hostaway:
         async def listing_details(self, _):
             return {"listingTags": ["Mike"]}
@@ -262,8 +273,8 @@ def test_stay_average_only_raises_nights_below_target(percent, expected):
                     "arrivalDate": "2030-06-05", "departureDate": "2030-06-12"}
 
         async def finance_fields(self, _):
-            return [{"name": "baseRate", "total": "980.00"},
-                    {"name": "cleaningFee", "total": "100.00"}]
+            return [{"name": "baseRate", "total": base_rent},
+                    {"name": "cleaningFee", "total": "100.00"}, *discount_fields]
 
         async def pricing_calendar(self, *args):
             return [

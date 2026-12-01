@@ -231,7 +231,16 @@ class ExtensionPricing:
                     and field.get("isDeleted") not in (1, "1")]
             if len(rent) != 1 or rent[0].get("total") is None:
                 raise ValueError("Booked accommodation charge unavailable")
-            stay_average = money(rent[0]["total"]) / nights
+            # Use the reservation's recorded discounts. Channels such as Airbnb
+            # may already reflect the discount in the base rate.
+            net_rent = money(rent[0]["total"])
+            for field in fields:
+                if (str(field.get("type", "")).casefold() == "discount"
+                        and field.get("isDeleted") not in (1, "1")
+                        and field.get("isIncludedInTotalPrice") not in (0, "0")
+                        and field.get("total") is not None):
+                    net_rent -= money(abs(Decimal(str(field["total"]))))
+            stay_average = money(net_rent) / nights
             average_target = (stay_average * (1 + percent / 100)).quantize(
                 Decimal(".01"), rounding=ROUND_HALF_UP,
             )
