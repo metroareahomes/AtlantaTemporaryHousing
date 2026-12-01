@@ -213,3 +213,22 @@ def test_dashboard_pages_render(syncer):
     resp = client.post("/lock-refresh", data={"property_id": lock["property_id"]}, follow_redirects=False)
     assert resp.status_code == 303
     assert "In lock" in client.get("/?show=all").text
+
+
+@pytest.mark.parametrize(("owner", "listing_id"), [("Mike", 100), ("Kurt", 200)])
+def test_manual_sync_only_refreshes_the_selected_owners_listings_and_reservations(owner, listing_id):
+    hostaway = FakeHostaway()
+    hostaway.listings_data[0]["listingTags"] = ["Mike"]
+    hostaway.listings_data[1]["listingTags"] = ["Kurt"]
+    hostaway.reservations_data[2] = res(id=2, listing=200)
+    db = DB(":memory:")
+    db.set_setting("last_sync_at", "2026-01-01T00:00:00+00:00")
+    syncer = Syncer(db, SETTINGS, hostaway, ha=None)
+
+    response = TestClient(create_app(syncer), follow_redirects=False).post("/sync", data={"owner": owner})
+
+    assert response.status_code == 303
+    assert f"owner={owner}" in response.headers["location"]
+    assert db.query("SELECT hostaway_listing_id FROM properties") == [{"hostaway_listing_id": listing_id}]
+    assert db.query("SELECT listing_id FROM reservations") == [{"listing_id": listing_id}]
+    assert db.get_setting("last_sync_at") == "2026-01-01T00:00:00+00:00"

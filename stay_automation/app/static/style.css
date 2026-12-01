@@ -52,6 +52,10 @@ nav a:hover { color: var(--ink); }
 nav a.on { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
 .meta { display: flex; align-items: center; gap: 16px; color: var(--muted); font: 12px var(--mono); flex-wrap: wrap;
         padding-bottom: 9px; }
+.meta .menu > summary { padding: 8px 12px; background: var(--card); border: 1px solid var(--line);
+                        border-radius: 6px; font: 600 14px system-ui, sans-serif; }
+.meta .menu-panel { left: auto; right: 0; padding: 4px; gap: 4px; }
+.meta .menu-panel button { text-align: left; white-space: nowrap; }
 .meta .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; margin-right: 7px; }
 .meta .dot.off { background: var(--warn); }
 .meta .stale { color: var(--warn); }

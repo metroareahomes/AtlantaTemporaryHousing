@@ -72,7 +72,14 @@
       <span class="{{ 'stale' if sync_stale|default(false) else '' }}" title="{{ last_sync or 'never' }}">
         <span class="dot {{ 'off' if sync_stale|default(false) else '' }}"></span>synced {{ sync_ago|default(last_sync or 'never', true) }}</span>
       <span title="{{ last_webhook or 'never' }}">webhook {{ webhook_ago|default(last_webhook or 'never', true) }}</span>
-      <form method="post" action="sync" class="inline"><button>Sync now</button></form>
+      <details class="menu">
+        <summary>Sync now</summary>
+        <form method="post" action="sync" class="menu-panel">
+          <button name="owner" value="Mike">Sync Mike’s homes</button>
+          <button name="owner" value="Kurt">Sync Kurt’s homes</button>
+          <button name="owner" value="">Sync all homes</button>
+        </form>
+      </details>
     </div>
   </header>
   <main>

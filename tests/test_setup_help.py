@@ -96,7 +96,7 @@ def test_help_keeps_existing_form_routes_and_does_not_add_submit_buttons(syncer)
     assert parsed.forms == [
         ("post", "sync"), ("post", "setup-webhook"), ("post", "settings-save"),
         ("post", "thermostat-settings-save"), ("post", "daily-temperature-settings-save"), ("post", "additional-thermostats-save"), ("post", "smtp-settings-save"), ("post", "test-alert")]
-    assert html.count("<button") == 8
+    assert html.split("<main>", 1)[1].count("<button") == 7
     assert html.count('class="field-help"') == len(SETUP_FIELDS)
     assert "Save your alert destination above" in html
 
