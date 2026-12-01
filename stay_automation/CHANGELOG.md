@@ -1,3 +1,7 @@
+## 0.6.126
+
+- Open the Guest Journey Log from Direct booking using Home Assistant staff sign-in.
+
 ## 0.6.125
 
 - Use 15% channel markup for Airbnb and Vrbo extension pricing by default. Existing reservation and listing overrides take precedence.

@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 RENDER_ORIGIN = "https://atlanta-temporary-housing-extension-pilot.onrender.com"
 STAFF = frozenset({"metroareahomes@gmail.com", "mike@atlantahomeinvesting.com"})
-DESTINATIONS = frozenset({"owner", "pilot", "booking-guide"})
+DESTINATIONS = frozenset({"owner", "pilot", "booking-guide", "journey-log"})
 
 
 def staff_username(request):
