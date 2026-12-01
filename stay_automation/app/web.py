@@ -472,6 +472,38 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
             headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'"
         return Response(report.content, media_type="text/csv" if download else "text/html", headers=headers)
 
+    @app.get("/ai-rework", response_class=HTMLResponse)
+    async def ai_rework(request: Request):
+        if not staff_signin.staff_username(request):
+            raise HTTPException(403, "This page requires an authorized Home Assistant account.")
+        response = page(request, "ai_rework.html", active="ai-rework")
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.get("/ai-rework-report", response_class=HTMLResponse)
+    async def ai_rework_report(request: Request):
+        username = staff_signin.staff_username(request)
+        if not username:
+            raise HTTPException(403, "This page requires an authorized Home Assistant account.")
+        try:
+            async with httpx.AsyncClient(base_url=staff_signin.RENDER_ORIGIN, timeout=35) as client:
+                sign_in = await client.post(
+                    "/staff-signin",
+                    data={"assertion": staff_signin.assertion(db, username, "owner")},
+                    headers={"Origin": "https://ha.atlantatemporaryhousing.com"},
+                )
+                if sign_in.status_code != 303 or sign_in.headers.get("Location") != "/owner-settings":
+                    raise HTTPException(502, "The report could not verify staff sign-in.")
+                report = await client.get("/owner-settings/ai-rework/november-2026")
+                report.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "The November guest questions report is temporarily unavailable.") from exc
+        return Response(report.content, media_type="text/html", headers={
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+            "X-Content-Type-Options": "nosniff",
+        })
+
     @app.get("/", response_class=HTMLResponse)
     async def status(request: Request, q: str = "", show: str = "attention", sort: str = "attention",
                      owner: str = ""):
