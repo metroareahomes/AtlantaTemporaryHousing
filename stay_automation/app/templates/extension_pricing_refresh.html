@@ -3,11 +3,11 @@
 <div class="page-head"><h1>Recalculate active extension pricing</h1></div>
 <a href="extension-pricing">Back to Guest Extension Pricing</a>
 <section class="panel">
-<p>Review recorded extension holds and tracked prices for Kurt and Mike. Only saved stay-average prices can be recalculated here. Calendar-rate prices and holds without a saved price are shown for review.</p>
+<p>Review extension holds and tracked prices for Kurt and Mike. For a hold without a saved price, the preview shows the live calendar rate and a proposed rate when the night qualifies. Applying changes updates ready saved stay-average prices only. Proposed first-time rates are for review.</p>
 {% if message %}<p role="status">{{ message }}</p>{% endif %}
 {% if rows %}
 <div style="overflow-x:auto"><table>
-<thead><tr><th>Owner</th><th>Property</th><th>Night</th><th>Calendar rate</th><th>Saved target</th><th>Corrected target</th><th>Status</th></tr></thead>
+<thead><tr><th>Owner</th><th>Property</th><th>Night</th><th>Calendar rate</th><th>Saved target</th><th>Corrected or proposed rate</th><th>Status</th></tr></thead>
 <tbody>
 {% for row in rows %}
 <tr><td>{{ row.owner or '—' }}</td><td>{{ row.property }}</td><td>{{ row.night }}</td><td>{{ row.current or '—' }}</td><td>{{ row.rate or '—' }}</td><td>{{ row.target or '—' }}</td><td>{{ row.status }}</td></tr>

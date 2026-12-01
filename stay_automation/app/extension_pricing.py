@@ -558,7 +558,8 @@ class ExtensionPricing:
 
     @staticmethod
     def _refresh_token(rows):
-        return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+        ready = [row for row in rows if row["status"] == "Ready"]
+        return hashlib.sha256(json.dumps(ready, sort_keys=True).encode()).hexdigest()
 
     async def _refresh_plan(self):
         local = self.s.now().astimezone(TZ)
@@ -647,16 +648,63 @@ class ExtensionPricing:
                     row["status"] = "Ready"
             except Exception:
                 row["status"] = "Could not verify reservation or calendar"
+        proposals = {}
         for hold in holds_without_pricing:
-            config = rules.get(hold["owner"])
-            if config is None:
-                status = "Owner tag unconfirmed"
-            elif not config["enabled"]:
-                status = "Pricing disabled for owner"
-            else:
-                status = "Extension hold with no saved price"
-            rows.append(hold | {"status": status})
+            row = dict(hold)
+            rows.append(row)
+            try:
+                await self._preview_new_rate(row, rules, local, proposals)
+            except Exception:
+                row["status"] = "Could not verify reservation, rent, or calendar"
         return rows
+
+    async def _preview_new_rate(self, row, rules, local, proposals):
+        listing, rid, night = (row[key] for key in ("listing_id", "reservation_id", "night"))
+        day, = await self.s.hostaway.pricing_calendar(listing, night, night)
+        if day["date"] != night:
+            raise ValueError("Calendar returned the wrong night")
+        current = money(day["price"])
+        row["current"] = str(current)
+        config = rules.get(row["owner"])
+        if config is None:
+            row["status"] = "Owner tag unconfirmed"
+            return
+        if not config["enabled"]:
+            row["status"] = "Pricing disabled for owner"
+            return
+        if not blocked(day) or current <= 0:
+            row["status"] = "Night is no longer an eligible hold"
+            return
+        group = (listing, rid)
+        if group not in proposals:
+            raw = await self.s.hostaway.reservation(rid)
+            checkout = date.fromisoformat(raw["departureDate"])
+            checkout_at = datetime.combine(checkout, time(_hour(
+                raw.get("checkOutTime"), self.s.settings.default_checkout_hour)), TZ)
+            nights = (checkout - date.fromisoformat(raw["arrivalDate"])).days
+            if (str(raw.get("listingMapId")) != str(listing) or raw.get("status") not in ("new", "modified")
+                    or local >= checkout_at or nights <= 0):
+                proposals[group] = (checkout, None, "Reservation unavailable or checked out")
+            elif nights < (config["min_nights"] or 1) or (config["max_nights"] and nights > config["max_nights"]):
+                proposals[group] = (checkout, None, "Booked stay length is outside the owner’s settings")
+            else:
+                average = await self.booked_stay_average(rid, nights) if config["use_stay_average"] else None
+                proposals[group] = (checkout, average, None)
+        checkout, average, reason = proposals[group]
+        if reason:
+            row["status"] = reason
+            return
+        if not 0 <= (date.fromisoformat(night) - checkout).days < MAX_EXTENSION_NIGHTS:
+            row["status"] = "Outside the seven-night pricing window"
+            return
+        if night != checkout.isoformat() and await self._refresh_calendar_day(listing, checkout.isoformat(), night) is None:
+            row["status"] = "An intervening night is unavailable"
+            return
+        percent = Decimal(config["percent"])
+        target = (max(current, marked_up_average(average, percent)) if average is not None
+                  else marked_up_average(current, percent))
+        row["target"] = str(target.quantize(Decimal(".01"), rounding=ROUND_HALF_UP))
+        row["status"] = "Current rate meets the pricing rule" if target == current else "Proposed rate only"
 
     async def _refresh_calendar_day(self, listing, start, night):
         first, last = date.fromisoformat(start), date.fromisoformat(night)

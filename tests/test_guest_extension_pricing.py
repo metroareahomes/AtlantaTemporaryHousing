@@ -604,8 +604,20 @@ def test_refresh_preview_includes_mike_holds_and_calendar_rates():
     from app.db import DB
     from app.extension_pricing import ExtensionPricing
 
+    class Hostaway:
+        async def pricing_calendar(self, listing, first, last):
+            return [{"date": first, "status": "blocked", "price": 95}]
+
+        async def reservation(self, rid):
+            return {"listingMapId": 200, "status": "new",
+                    "arrivalDate": "2030-05-13", "departureDate": "2030-06-12"}
+
+        async def finance_fields(self, rid):
+            return [{"name": "baseRate", "total": 3000},
+                    {"type": "discount", "name": "monthlyDiscount", "total": -300}]
+
     db = DB(":memory:")
-    db.set_setting(SETTINGS_KEY, json.dumps({"owners": {"Mike": dict(DEFAULTS, enabled=True)}}))
+    db.set_setting(SETTINGS_KEY, json.dumps({"owners": {"Mike": dict(DEFAULTS, enabled=True, use_stay_average=True, percent="10")}}))
     db.execute("INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES (200,'Mike home','Mike')")
     db.execute(
         "INSERT INTO extension_live_holds(listing_id,night,reservation_id,marker,original_note,hold_label) "
@@ -616,10 +628,14 @@ def test_refresh_preview_includes_mike_holds_and_calendar_rates():
         "VALUES (200,'2030-06-13',9,'150','Mike')"
     )
     pricing = ExtensionPricing(SimpleNamespace(
-        db=db, now=lambda: datetime(2030, 6, 11, 12, tzinfo=TZ),
+        db=db, hostaway=Hostaway(), settings=SimpleNamespace(default_checkout_hour=10), now=lambda: datetime(2030, 6, 11, 12, tzinfo=TZ),
     ))
     rows, _ = run(pricing.refresh_preview())
     assert {(row["night"], row["owner"], row["status"]) for row in rows} == {
-        ("2030-06-12", "Mike", "Extension hold with no saved price"),
+        ("2030-06-12", "Mike", "Proposed rate only"),
         ("2030-06-13", "Mike", "Uses calendar-rate pricing"),
     }
+    proposed = next(row for row in rows if row["night"] == "2030-06-12")
+    assert proposed["current"] == "95"
+    assert proposed["target"] == "99.00"
+    assert db.query("SELECT night FROM extension_rates") == [{"night": "2030-06-13"}]
