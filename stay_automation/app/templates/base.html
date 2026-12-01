@@ -61,9 +61,10 @@
             <a href="staff-signin/journey-log">Guest Journey Log</a>
           </div>
         </details>
-        <details class="menu">
+        <details class="menu {{ 'on' if active == 'ai-rework' }}">
           <summary>Guest messages</summary>
           <div class="menu-panel">
+            <a href="ai-rework" {{ 'aria-current=page' if active == 'ai-rework' }}>AI Rework</a>
             <a href="https://hostaway-complaint-analyzer.onrender.com/" target="_blank" rel="noopener noreferrer">Hostaway Complaint Analyzer</a>
           </div>
         </details>
