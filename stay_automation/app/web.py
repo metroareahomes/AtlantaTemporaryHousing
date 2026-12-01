@@ -16,7 +16,7 @@ from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
 from starlette.datastructures import FormData
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -437,6 +437,8 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
         username = staff_signin.staff_username(request)
         if not username or destination not in staff_signin.DESTINATIONS:
             raise HTTPException(403, "This page requires an authorized Home Assistant account.")
+        if destination == "journey-log":
+            return await open_journey_log(request, username)
         nonce = secrets.token_urlsafe(24)
         response = page(request, "staff_signin.html", render_origin=staff_signin.RENDER_ORIGIN,
                         assertion=staff_signin.assertion(db, username, destination), script_nonce=nonce)
@@ -446,6 +448,29 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
             f"default-src 'none'; script-src 'nonce-{nonce}'; form-action {staff_signin.RENDER_ORIGIN}"
         )
         return response
+
+    async def open_journey_log(request: Request, username: str):
+        download = "csv" in request.query_params
+        destination = "/owner-settings/journey-log"
+        try:
+            async with httpx.AsyncClient(base_url=staff_signin.RENDER_ORIGIN, timeout=12) as client:
+                sign_in = await client.post(
+                    "/staff-signin",
+                    data={"assertion": staff_signin.assertion(db, username, "journey-log")},
+                    headers={"Origin": "https://ha.atlantatemporaryhousing.com"},
+                )
+                if sign_in.status_code != 303 or sign_in.headers.get("Location") != destination:
+                    raise HTTPException(502, "The Guest Journey Log could not verify staff sign-in.")
+                report = await client.get(destination, params={"csv": "1"} if download else None)
+                report.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "The Guest Journey Log is temporarily unavailable.") from exc
+        headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+        if download:
+            headers["Content-Disposition"] = 'attachment; filename="ATH-Guest-Journey-Log.csv"'
+        else:
+            headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'"
+        return Response(report.content, media_type="text/csv" if download else "text/html", headers=headers)
 
     @app.get("/", response_class=HTMLResponse)
     async def status(request: Request, q: str = "", show: str = "attention", sort: str = "attention",
