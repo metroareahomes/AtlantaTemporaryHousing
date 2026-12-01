@@ -9,6 +9,8 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from zoneinfo import ZoneInfo
 
+import httpx
+
 from .extension_report import guest_key, record_booking, record_price_window, reconcile_bookings
 from .pricing import vacancy_issue
 from .reservations import _hour
@@ -219,12 +221,14 @@ class ExtensionPricing:
                 net_rent -= money(abs(Decimal(str(field["total"]))))
         return money(net_rent) / nights
 
-    async def start_extension(self, reservation_id, today, rules, *, clock=None):
+    async def start_extension(self, reservation_id, today, rules, *, clock=None, expected_checkout=None):
         reservation = await self.s.hostaway.reservation(reservation_id)
         if reservation.get("status") not in ("new", "modified"):
             return
         listing_id = int(reservation["listingMapId"])
         first = date.fromisoformat(reservation["departureDate"])
+        if expected_checkout is not None and first != expected_checkout:
+            return False
         if first < today:
             return
         listing = await self.s.hostaway.listing_details(listing_id)
@@ -273,8 +277,18 @@ class ExtensionPricing:
                 if day is None or not eligible(day, markup):
                     return
                 base = money(day["price"])
-                if self.db.query("SELECT 1 FROM extension_rates WHERE listing_id=? AND night=?",
-                                 (listing_id, day["date"])):
+                existing = self.db.one(
+                    "SELECT * FROM extension_rates WHERE listing_id=? AND night=?",
+                    (listing_id, day["date"]),
+                )
+                if existing and not (
+                    existing["reservation_id"] == reservation_id
+                    and not existing["tracking"] and not existing["checkout_cleanup"]
+                    and existing["checkout_night"] != checkout and existing["base_rate"] is not None
+                    and money(existing["base_rate"]) == base
+                    and not self.db.one("SELECT 1 FROM extension_booked_nights WHERE listing_id=? AND night=?",
+                                        (listing_id, day["date"]))
+                ):
                     continue
                 if average_target is not None:
                     if average_target <= base:
@@ -285,7 +299,7 @@ class ExtensionPricing:
                 if rate <= 0 or rate == base:
                     continue
                 self.db.execute(
-                    "INSERT OR IGNORE INTO extension_rates(listing_id,night,rate,base_rate,reservation_id,guest_key,"
+                    "INSERT OR REPLACE INTO extension_rates(listing_id,night,rate,base_rate,reservation_id,guest_key,"
                     "use_stay_average,stay_average_rate,owner,checkout_night,checkout_cleanup) "
                     "VALUES (?,?,?,?,?,?,?,?,?,?,1)",
                     (listing_id, day["date"], str(rate), str(base), reservation_id, guest_key(reservation),
@@ -355,6 +369,71 @@ class ExtensionPricing:
                             level="warning", reservation_id=reservation_id)
         if complete:
             self.db.set_setting(setting, "1")
+
+    async def review_changed_checkouts(self, local, rules):
+        from .extension_preview import review_reservation
+
+        self.db.execute("""
+            INSERT OR IGNORE INTO extension_checkout_reviews
+            SELECT old.listing_id,old.reservation_id,old.checkout_night
+            FROM (
+                SELECT listing_id,reservation_id,checkout_night FROM extension_rates
+                WHERE tracking=1 OR checkout_cleanup=1
+                UNION SELECT listing_id,reservation_id,night FROM extension_checkout_holds
+            ) old JOIN reservations r ON r.id=old.reservation_id AND r.listing_id=old.listing_id
+            WHERE r.active=1 AND old.checkout_night <> r.departure_date
+        """)
+        stopped = set()
+        for item in self.db.query("SELECT * FROM extension_checkout_reviews"):
+            listing, rid, old = (item[key] for key in ("listing_id", "reservation_id", "old_checkout"))
+            stopped.add((listing, rid))
+            try:
+                raw = await self.s.hostaway.reservation(rid)
+                if str(raw["listingMapId"]) != str(listing):
+                    continue
+                checkout = date.fromisoformat(raw["departureDate"])
+                if raw.get("status") not in ("new", "modified"):
+                    continue
+                if checkout.isoformat() != old:
+                    hold = self.db.one(
+                        "SELECT * FROM extension_checkout_holds WHERE listing_id=? AND night=? AND reservation_id=?",
+                        (listing, old, rid),
+                    )
+                    if hold or self.db.one(
+                        "SELECT 1 FROM extension_rates WHERE listing_id=? AND reservation_id=? AND checkout_night=? "
+                        "AND (tracking=1 OR checkout_cleanup=1)", (listing, rid, old),
+                    ):
+                        async with self.s.extension_calendar_lock:
+                            await self.release_checkout(listing, rid, old, hold)
+                    checkout_at = datetime.combine(checkout, time(_hour(
+                        raw.get("checkOutTime"), self.s.settings.default_checkout_hour)), TZ)
+                    if local < checkout_at:
+                        key = self.s.settings.extension_ai_api_key
+                        if not key:
+                            continue
+                        row = {"id": rid, "listing_id": listing, "arrival_date": raw["arrivalDate"]}
+                        async with httpx.AsyncClient(base_url="https://api.openai.com", timeout=30,
+                                                     headers={"Authorization": f"Bearer {key}"}) as client:
+                            await review_reservation(self.s, client, row)
+                        if row["departure_date"] != checkout.isoformat():
+                            continue
+                        outlook = row.get("extension_status", "unclear")
+                        if (outlook in ("considering", "requested", "confirmed")
+                                and row.get("hold_end", checkout) > checkout):
+                            clock = self.s.now().astimezone(TZ).strftime("%H:%M")
+                            if await self.start_extension(rid, local.date(), rules, clock=clock,
+                                                          expected_checkout=checkout) is False:
+                                continue
+                        self.db.log("pricing.extension_checkout_review",
+                                    f"Checkout moved from {old} to {checkout} for listing {listing}. "
+                                    f"Extension outlook: {outlook}.", reservation_id=rid)
+                self.db.execute("DELETE FROM extension_checkout_reviews "
+                                "WHERE listing_id=? AND reservation_id=? AND old_checkout=?", (listing, rid, old))
+            except Exception as exc:
+                self.db.log("pricing.extension_failed",
+                            f"Could not verify checkout change for listing {listing} ({type(exc).__name__}); will retry.",
+                            level="warning", reservation_id=rid)
+        return stopped
 
     async def expire_at_checkout(self, local):
         pending = set()
@@ -617,8 +696,9 @@ class ExtensionPricing:
         rules = read_settings(self.db)
         local = self.s.now().astimezone(TZ)
         today, clock = local.date(), local.strftime("%H:%M")
+        stopped = await self.review_changed_checkouts(local, rules)
         async with self.s.extension_calendar_lock:
-            stopped = await self.expire_at_checkout(local)
+            stopped |= await self.expire_at_checkout(local)
             await self.backfill_checkout_holds(local, rules)
         if not any(rule["enabled"] for rule in rules.values()):
             reconcile_bookings(self.db, local)
@@ -629,6 +709,8 @@ class ExtensionPricing:
             for item in self.db.query(
                 "SELECT * FROM extension_messages WHERE processed=0 ORDER BY attempts,id LIMIT 20"
             ):
+                if any(item["reservation_id"] == reservation for _, reservation in stopped):
+                    continue
                 try:
                     if await self.start_extension(item["reservation_id"], today, rules, clock=clock) is False:
                         self.db.execute("UPDATE extension_messages SET attempts=attempts+1 WHERE id=?", (item["id"],))
