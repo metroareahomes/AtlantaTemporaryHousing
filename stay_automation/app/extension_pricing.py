@@ -163,6 +163,8 @@ class ExtensionPricing:
         self.s = syncer
         self.db = syncer.db
         self.rates_lock = asyncio.Lock()
+        self._backfilled_average_holds = set()
+        self._backfill_date = None
 
     def receive(self, payload):
         for _ in range(2):
@@ -203,7 +205,7 @@ class ExtensionPricing:
             )
         return True
 
-    async def booked_stay_average(self, reservation_id, nights):
+    async def booked_stay_average(self, reservation_id, nights, reservation):
         fields = await self.s.hostaway.finance_fields(reservation_id)
         rent = [field for field in fields
                 if str(field.get("name", "")).casefold() in ("baserate", "accommodation")
@@ -213,15 +215,40 @@ class ExtensionPricing:
         # Use the reservation's recorded discounts. Channels such as Airbnb
         # may already reflect the discount in the base rate.
         net_rent = money(rent[0]["total"])
+        monthly_itemized = False
         for field in fields:
-            if (str(field.get("type", "")).casefold() == "discount"
+            name = str(field.get("name", "")).casefold()
+            if (field.get("isDeleted") not in (1, "1") and name == "monthlydiscount"
+                    and field.get("total") is not None):
+                monthly_itemized = True
+            if ((str(field.get("type", "")).casefold() == "discount" or name == "monthlydiscount")
                     and field.get("isDeleted") not in (1, "1")
                     and field.get("isIncludedInTotalPrice") not in (0, "0")
                     and field.get("total") is not None):
                 net_rent -= money(abs(Decimal(str(field["total"]))))
-        return money(net_rent) / nights
+        channel = str(reservation.get("channelName") or "").strip().casefold()
+        if channel.startswith("airbnb"):
+            channel = "airbnb"
+        elif channel in {"vrbo", "homeaway", "homeaway bus"}:
+            channel = "vrbo"
+        if not monthly_itemized and channel == "vrbo":
+            discount = reservation.get("monthlyDiscount")
+            if discount is not None:
+                net_rent -= money(abs(Decimal(str(discount))))
+        markup = Decimal(0)
+        if channel in {"airbnb", "vrbo"}:
+            settings = getattr(getattr(self.s, "settings", None), "extension_booking_markups", "{}")
+            booking_markups = json.loads(settings or "{}")
+            listing_key = f"listing:{reservation.get('listingMapId')}:{channel}"
+            configured = booking_markups.get(str(reservation_id), booking_markups.get(listing_key))
+            if configured is None:
+                raise ValueError("Original channel markup is unavailable for this reservation")
+            markup = Decimal(str(configured))
+            if not markup.is_finite() or markup <= -100:
+                raise ValueError("Invalid original channel markup")
+        return money(net_rent) / nights / (1 + markup / 100)
 
-    async def start_extension(self, reservation_id, today, rules, *, clock=None, expected_checkout=None):
+    async def start_extension(self, reservation_id, today, rules, *, clock=None, expected_checkout=None, averages=None):
         reservation = await self.s.hostaway.reservation(reservation_id)
         if reservation.get("status") not in ("new", "modified"):
             return
@@ -245,7 +272,7 @@ class ExtensionPricing:
             return False
         percent = Decimal(config["percent"])
         use_stay_average = config["use_stay_average"]
-        if not percent and not use_stay_average:
+        if not use_stay_average and (not percent or averages is not None):
             return
         minimum, maximum = config["min_nights"], config["max_nights"]
         if use_stay_average or minimum is not None or maximum is not None:
@@ -254,7 +281,9 @@ class ExtensionPricing:
                 return
         stay_average = average_target = None
         if use_stay_average:
-            stay_average = await self.booked_stay_average(reservation_id, nights)
+            stay_average = await self.booked_stay_average(reservation_id, nights, reservation)
+            if averages is not None:
+                averages[(listing_id, reservation_id)] = stay_average
             average_target = marked_up_average(stay_average, percent)
             stay_average = stay_average.quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
         checkout = first.isoformat()
@@ -291,12 +320,10 @@ class ExtensionPricing:
                 ):
                     continue
                 if average_target is not None:
-                    if average_target <= base:
-                        continue
-                    rate = average_target
+                    rate = max(base, average_target)
                 else:
                     rate = (base * (1 + percent / 100)).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
-                if rate <= 0 or rate == base:
+                if rate <= 0 or (average_target is None and rate == base):
                     continue
                 self.db.execute(
                     "INSERT OR REPLACE INTO extension_rates(listing_id,night,rate,base_rate,reservation_id,guest_key,"
@@ -508,7 +535,7 @@ class ExtensionPricing:
             (row["listing_id"], row["reservation_id"], row["night"]),
         )
 
-    async def apply_rate(self, row, day, service_date, clock, config):
+    async def apply_rate(self, row, day, service_date, clock, config, *, average=None):
         listing_id, night = row["listing_id"], row["night"]
         key = (listing_id, night)
         if not eligible(day, row["base_rate"] is not None and money(row["rate"]) > money(row["base_rate"])):
@@ -529,7 +556,12 @@ class ExtensionPricing:
                   else row["rate"])
         current = money(day["price"])
         target_price = money(target)
-        if row["use_stay_average"] and current > target_price:
+        if average is not None:
+            previous = {money(row[key]) for key in ("rate", "snapshot_rate") if row[key] is not None}
+            base = money(row["base_rate"]) if row["applied"] and current in previous else current
+            target_price = max(base, marked_up_average(average, Decimal(config["percent"])))
+            target = str(target_price)
+        if average is None and row["use_stay_average"] and current > target_price:
             return
         if current != target_price:
             live = self.s.now().astimezone(TZ)
@@ -544,6 +576,13 @@ class ExtensionPricing:
         verified_at = self.s.now().astimezone(TZ)
         if verified_at.date().isoformat() != service_date or SYNC_TIME <= verified_at.strftime("%H:%M") < config["restore"]:
             return
+        if average is not None:
+            self.db.execute(
+                "UPDATE extension_rates SET base_rate=?, rate=?, snapshot_rate=?, stay_average_rate=? "
+                "WHERE listing_id=? AND night=?",
+                (str(base), target, target, str(average.quantize(Decimal(".01"), rounding=ROUND_HALF_UP)), *key),
+            )
+            row = row | {"base_rate": str(base), "rate": target}
         record_price_window(self.db, row, verified_at)
         self.db.execute(
             "UPDATE extension_rates SET applied=1, restored_on=? WHERE listing_id=? AND night=?",
@@ -615,7 +654,7 @@ class ExtensionPricing:
                     nights = (checkout - date.fromisoformat(reservation["arrivalDate"])).days
                     if (reservation.get("status") in ("new", "modified")
                             and int(reservation["listingMapId"]) == listing and local < checkout_at and nights > 0):
-                        average = await self.booked_stay_average(reservation_id, nights)
+                        average = await self.booked_stay_average(reservation_id, nights, reservation)
                         reservations[group] = (checkout, checkout_at, average)
                 if reservations[group] is None:
                     row["status"] = "Reservation unavailable or checked out"
@@ -688,7 +727,7 @@ class ExtensionPricing:
             elif nights < (config["min_nights"] or 1) or (config["max_nights"] and nights > config["max_nights"]):
                 proposals[group] = (checkout, None, "Booked stay length is outside the owner’s settings")
             else:
-                average = await self.booked_stay_average(rid, nights) if config["use_stay_average"] else None
+                average = await self.booked_stay_average(rid, nights, raw) if config["use_stay_average"] else None
                 proposals[group] = (checkout, average, None)
         checkout, average, reason = proposals[group]
         if reason:
@@ -753,7 +792,7 @@ class ExtensionPricing:
                     self.db.execute(
                         "UPDATE extension_rates SET rate=?,stay_average_rate=?,snapshot_rate=?,applied=1,tracking=? "
                         "WHERE listing_id=? AND night=?",
-                        (str(target), row["average"], str(target), int(target > money(row["base_rate"])), listing, night),
+                        (str(target), row["average"], str(target), 1, listing, night),
                     )
                     verified_at = self.s.now().astimezone(TZ)
                     record_price_window(self.db, row | {"rate": str(target)}, verified_at)
@@ -800,6 +839,27 @@ class ExtensionPricing:
                 self.db.execute("UPDATE extension_messages SET processed=1 WHERE id=?", (item["id"],))
 
         checked = {}
+        averages = {}
+        if self._backfill_date != service_date:
+            self._backfill_date = service_date
+            self._backfilled_average_holds.clear()
+        if any(rule["enabled"] and rule["use_stay_average"] and clock >= rule["restore"]
+               for rule in rules.values()):
+            for hold in self.db.query("SELECT listing_id,reservation_id,night FROM extension_checkout_holds "
+                                      "WHERE checkout_at > ?", (local.isoformat(),)):
+                group = (hold["listing_id"], hold["reservation_id"])
+                if group in stopped or group in self._backfilled_average_holds:
+                    continue
+                try:
+                    result = await self.start_extension(hold["reservation_id"], today, rules, clock=clock,
+                                                        expected_checkout=hold["night"], averages=averages)
+                    if result is False:
+                        continue
+                except Exception as exc:
+                    self.db.log("pricing.extension_failed",
+                                f"Could not refresh the seven-night window for listing {hold['listing_id']} "
+                                f"({type(exc).__name__}).", level="warning", reservation_id=hold["reservation_id"])
+                self._backfilled_average_holds.add(group)
         rows = self.db.query(
             "SELECT tracked.*, COALESCE(checkout_night, "
             "(SELECT MIN(night) FROM extension_rates AS first WHERE first.listing_id=tracked.listing_id "
@@ -834,7 +894,22 @@ class ExtensionPricing:
                 if group in stopped:
                     continue
                 day, = await self.s.hostaway.pricing_calendar(row["listing_id"], night, night)
-                if await self.apply_rate(row, day, service_date, clock, config) is False:
+                average = None
+                if (row["use_stay_average"] and (not row["applied"] or
+                        (clock >= config["restore"] and row["restored_on"] != service_date))
+                        and not SYNC_TIME <= clock < config["restore"]):
+                    if group not in averages:
+                        reservation = await self.s.hostaway.reservation(row["reservation_id"])
+                        checkout = date.fromisoformat(reservation["departureDate"])
+                        nights = (checkout - date.fromisoformat(reservation["arrivalDate"])).days
+                        if (checkout != start or nights <= 0
+                                or reservation.get("status") not in ("new", "modified")
+                                or int(reservation["listingMapId"]) != row["listing_id"]):
+                            stopped.add(group)
+                            continue
+                        averages[group] = await self.booked_stay_average(row["reservation_id"], nights, reservation)
+                    average = averages[group]
+                if await self.apply_rate(row, day, service_date, clock, config, average=average) is False:
                     stopped.add(group)
                 checked[group] = target + timedelta(days=1)
             except Exception:
