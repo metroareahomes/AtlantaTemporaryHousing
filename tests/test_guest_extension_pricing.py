@@ -660,8 +660,8 @@ def test_vrbo_average_removes_original_markup_and_counts_the_monthly_discount_on
     ))
     reservation = {"channelName": "Vrbo", "monthlyDiscount": -345}
     assert run(pricing.booked_stay_average(42, 30, reservation)) == Decimal("90")
-    with pytest.raises(ValueError, match="Original channel markup"):
-        run(pricing.booked_stay_average(43, 30, reservation))
+    assert run(pricing.booked_stay_average(43, 30, reservation)) == Decimal("90")
+    assert run(pricing.booked_stay_average(43, 30, {"channelName": "Airbnb"})) == Decimal("90")
 
 
 def test_night_seven_uses_fresh_average_after_pricelabs():
