@@ -1,4 +1,6 @@
 """Reapply extension rates to eligible Hostaway nights after checkout."""
+import asyncio
+import hashlib
 import html
 import json
 import re
@@ -71,6 +73,10 @@ def money(value):
     if not result.is_finite() or result < 0:
         raise ValueError('Invalid rate')
     return result
+
+
+def marked_up_average(average, percent):
+    return (average * (1 + percent / 100)).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
 
 
 def extension_intent(body):
@@ -154,6 +160,7 @@ class ExtensionPricing:
     def __init__(self, syncer):
         self.s = syncer
         self.db = syncer.db
+        self.rates_lock = asyncio.Lock()
 
     def receive(self, payload):
         for _ in range(2):
@@ -194,6 +201,24 @@ class ExtensionPricing:
             )
         return True
 
+    async def booked_stay_average(self, reservation_id, nights):
+        fields = await self.s.hostaway.finance_fields(reservation_id)
+        rent = [field for field in fields
+                if str(field.get("name", "")).casefold() in ("baserate", "accommodation")
+                and field.get("isDeleted") not in (1, "1")]
+        if len(rent) != 1 or rent[0].get("total") is None:
+            raise ValueError("Booked accommodation charge unavailable")
+        # Use the reservation's recorded discounts. Channels such as Airbnb
+        # may already reflect the discount in the base rate.
+        net_rent = money(rent[0]["total"])
+        for field in fields:
+            if (str(field.get("type", "")).casefold() == "discount"
+                    and field.get("isDeleted") not in (1, "1")
+                    and field.get("isIncludedInTotalPrice") not in (0, "0")
+                    and field.get("total") is not None):
+                net_rent -= money(abs(Decimal(str(field["total"]))))
+        return money(net_rent) / nights
+
     async def start_extension(self, reservation_id, today, rules, *, clock=None):
         reservation = await self.s.hostaway.reservation(reservation_id)
         if reservation.get("status") not in ("new", "modified"):
@@ -225,25 +250,8 @@ class ExtensionPricing:
                 return
         stay_average = average_target = None
         if use_stay_average:
-            fields = await self.s.hostaway.finance_fields(reservation_id)
-            rent = [field for field in fields
-                    if str(field.get("name", "")).casefold() in ("baserate", "accommodation")
-                    and field.get("isDeleted") not in (1, "1")]
-            if len(rent) != 1 or rent[0].get("total") is None:
-                raise ValueError("Booked accommodation charge unavailable")
-            # Use the reservation's recorded discounts. Channels such as Airbnb
-            # may already reflect the discount in the base rate.
-            net_rent = money(rent[0]["total"])
-            for field in fields:
-                if (str(field.get("type", "")).casefold() == "discount"
-                        and field.get("isDeleted") not in (1, "1")
-                        and field.get("isIncludedInTotalPrice") not in (0, "0")
-                        and field.get("total") is not None):
-                    net_rent -= money(abs(Decimal(str(field["total"]))))
-            stay_average = money(net_rent) / nights
-            average_target = (stay_average * (1 + percent / 100)).quantize(
-                Decimal(".01"), rounding=ROUND_HALF_UP,
-            )
+            stay_average = await self.booked_stay_average(reservation_id, nights)
+            average_target = marked_up_average(stay_average, percent)
             stay_average = stay_average.quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
         checkout = first.isoformat()
         if clock is not None:
@@ -464,7 +472,148 @@ class ExtensionPricing:
         )
         self.db.log("pricing.extension_rate", f"Verified listing {listing_id} on {night} at {target}")
 
+    async def refresh_preview(self):
+        async with self.rates_lock:
+            rows = await self._refresh_plan()
+            return rows, self._refresh_token(rows)
+
+    @staticmethod
+    def _refresh_token(rows):
+        return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+
+    async def _refresh_plan(self):
+        local = self.s.now().astimezone(TZ)
+        clock = local.strftime("%H:%M")
+        rules = read_settings(self.db)
+        tracking = self.db.query(
+            "SELECT rates.*, COALESCE(properties.name, CAST(rates.listing_id AS TEXT)) AS property "
+            "FROM extension_rates AS rates LEFT JOIN properties ON properties.hostaway_listing_id=rates.listing_id "
+            "WHERE rates.tracking=1 AND rates.use_stay_average=1 AND rates.night>=? "
+            "ORDER BY rates.owner,rates.listing_id,rates.night", (local.date().isoformat(),),
+        )
+        reservations = {}
+        rows = []
+        for rate in tracking:
+            listing, reservation_id, night = rate["listing_id"], rate["reservation_id"], rate["night"]
+            row = {key: rate[key] for key in ("owner", "property", "listing_id", "reservation_id",
+                                             "night", "rate", "base_rate", "snapshot_rate")}
+            rows.append(row)
+            config = rules.get(rate["owner"])
+            if not config or not config["enabled"]:
+                row["status"] = "Pricing disabled"
+                continue
+            if SYNC_TIME <= clock < config["restore"]:
+                row["status"] = "Waiting for PriceLabs sync"
+                continue
+            group = (listing, reservation_id)
+            try:
+                if group not in reservations:
+                    reservations[group] = None
+                    reservation = await self.s.hostaway.reservation(reservation_id)
+                    checkout = date.fromisoformat(reservation["departureDate"])
+                    checkout_at = datetime.combine(checkout, time(_hour(
+                        reservation.get("checkOutTime"), self.s.settings.default_checkout_hour)), TZ)
+                    nights = (checkout - date.fromisoformat(reservation["arrivalDate"])).days
+                    if (reservation.get("status") in ("new", "modified")
+                            and int(reservation["listingMapId"]) == listing and local < checkout_at and nights > 0):
+                        average = await self.booked_stay_average(reservation_id, nights)
+                        reservations[group] = (checkout, checkout_at, average)
+                if reservations[group] is None:
+                    row["status"] = "Reservation unavailable or checked out"
+                    continue
+                checkout, checkout_at, average = reservations[group]
+                offset = (date.fromisoformat(night) - checkout).days
+                if not 0 <= offset < MAX_EXTENSION_NIGHTS or rate["checkout_night"] not in (None, checkout.isoformat()):
+                    row["status"] = "Outside the current hold"
+                    continue
+                row["checkout_at"] = checkout_at.isoformat()
+                row["window_start"] = checkout.isoformat()
+                row["percent"] = config["percent"]
+                base = money(rate["base_rate"])
+                target = max(base, marked_up_average(average, Decimal(config["percent"])))
+                row.update(target=str(target), average=str(average.quantize(Decimal(".01"), rounding=ROUND_HALF_UP)))
+                day = await self._refresh_calendar_day(listing, checkout.isoformat(), night)
+                if day is None:
+                    row["status"] = "Hold is no longer eligible"
+                    continue
+                current = money(day["price"])
+                row["current"] = str(current)
+                known = {money(rate[key]) for key in ("rate", "snapshot_rate") if rate[key] is not None}
+                if not rate["applied"]:
+                    known.add(base)
+                if current not in known and current != target:
+                    row["status"] = "Calendar price changed"
+                elif money(rate["rate"]) == target and rate["stay_average_rate"] == row["average"] and current == target:
+                    row["status"] = "Up to date"
+                else:
+                    row["status"] = "Ready"
+            except Exception:
+                row["status"] = "Could not verify reservation or calendar"
+        return rows
+
+    async def _refresh_calendar_day(self, listing, start, night):
+        first, last = date.fromisoformat(start), date.fromisoformat(night)
+        for batch_start in (first, first + timedelta(days=5)):
+            if batch_start > last:
+                break
+            batch_end = min(batch_start + timedelta(days=4), last)
+            days = await self.s.hostaway.pricing_calendar(listing, batch_start.isoformat(), batch_end.isoformat())
+            by_date = {day["date"]: day for day in days}
+            expected = [(batch_start + timedelta(days=i)).isoformat() for i in range((batch_end - batch_start).days + 1)]
+            if not all(key in by_date and eligible(by_date[key], True) for key in expected):
+                return None
+            if batch_end == last:
+                return by_date[night]
+        return None
+
+    async def apply_refresh(self, token):
+        async with self.rates_lock, self.s.extension_calendar_lock:
+            rows = await self._refresh_plan()
+            if token != self._refresh_token(rows):
+                return rows, "The calendar or pricing settings changed. Review the new preview before applying."
+            for row in rows:
+                if row["status"] != "Ready":
+                    continue
+                listing, night, target = row["listing_id"], row["night"], money(row["target"])
+                try:
+                    now = self.s.now().astimezone(TZ)
+                    config = read_settings(self.db)[row["owner"]]
+                    if (now >= datetime.fromisoformat(row["checkout_at"]) or not config["enabled"]
+                            or config["percent"] != row["percent"]
+                            or SYNC_TIME <= now.strftime("%H:%M") < config["restore"]):
+                        row["status"] = "Pricing window closed"
+                        continue
+                    day = await self._refresh_calendar_day(listing, row["window_start"], night)
+                    current = money(day["price"]) if day else None
+                    if current not in (money(row["current"]), target):
+                        row["status"] = "Calendar changed before apply"
+                        continue
+                    if current != target:
+                        await self.s.hostaway.apply_calendar_intervals(listing, [
+                            {"startDate": night, "endDate": night, "price": float(target)},
+                        ])
+                        verified, = await self.s.hostaway.pricing_calendar(listing, night, night)
+                        if money(verified["price"]) != target:
+                            raise ValueError("Extension price readback did not match")
+                    self.db.execute(
+                        "UPDATE extension_rates SET rate=?,stay_average_rate=?,snapshot_rate=?,applied=1,tracking=? "
+                        "WHERE listing_id=? AND night=?",
+                        (str(target), row["average"], str(target), int(target > money(row["base_rate"])), listing, night),
+                    )
+                    verified_at = self.s.now().astimezone(TZ)
+                    record_price_window(self.db, row | {"rate": str(target)}, verified_at)
+                    self.db.log("pricing.extension_rate", f"Recalculated listing {listing} on {night} at {target}",
+                                reservation_id=row["reservation_id"])
+                    row["status"] = "Updated"
+                except Exception:
+                    row["status"] = "Update could not be verified"
+            return rows, "Refresh finished. Review the status for each night."
+
     async def tick(self):
+        async with self.rates_lock:
+            await self._tick()
+
+    async def _tick(self):
         rules = read_settings(self.db)
         local = self.s.now().astimezone(TZ)
         today, clock = local.date(), local.strftime("%H:%M")

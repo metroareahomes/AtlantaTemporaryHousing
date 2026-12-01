@@ -478,3 +478,63 @@ def test_integrated_extension_pricing_releases_owned_hold_and_markup_at_checkout
     assert calendar[next_night]["price"] == 209
     assert not db.query("SELECT * FROM extension_checkout_holds")
     assert not db.query("SELECT * FROM extension_rates WHERE tracking=1")
+
+
+def test_portfolio_refresh_lowers_old_markup_and_preserves_changed_calendar_rate():
+    import asyncio
+
+    from app.db import DB
+    from app.extension_pricing import ExtensionPricing
+
+    rates = {100: 110, 200: 107}
+    writes = []
+
+    class Hostaway:
+        async def reservation(self, reservation_id):
+            return {"status": "new", "listingMapId": reservation_id * 100,
+                    "arrivalDate": "2030-05-13", "departureDate": "2030-06-12"}
+
+        async def finance_fields(self, _):
+            return [{"name": "baseRate", "total": 3000},
+                    {"name": "monthlyDiscount", "type": "discount", "total": -300}]
+
+        async def pricing_calendar(self, listing, first, last):
+            assert first == last == "2030-06-12"
+            return [{"date": first, "price": rates[listing], "status": "blocked"}]
+
+        async def apply_calendar_intervals(self, listing, intervals):
+            writes.append(listing)
+            rates[listing] = intervals[0]["price"]
+
+    db = DB(":memory:")
+    db.set_setting(SETTINGS_KEY, json.dumps({"owners": {
+        owner: dict(DEFAULTS, enabled=True, use_stay_average=True, percent="10")
+        for owner in ("Kurt", "Mike")
+    }}))
+    for listing, reservation_id, owner in ((100, 1, "Kurt"), (200, 2, "Mike")):
+        db.execute(
+            "INSERT INTO extension_rates(listing_id,night,rate,base_rate,applied,snapshot_rate,"
+            "reservation_id,owner,use_stay_average,checkout_night) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (listing, "2030-06-12", "110", "95", 1, "110", reservation_id, owner, 1, "2030-06-12"),
+        )
+    manager = ExtensionPricing(SimpleNamespace(
+        db=db, hostaway=Hostaway(), extension_calendar_lock=asyncio.Lock(),
+        settings=SimpleNamespace(default_checkout_hour=10),
+        now=lambda: datetime(2030, 6, 11, 12, tzinfo=TZ),
+    ))
+    rows, token = run(manager.refresh_preview())
+    assert [row["status"] for row in rows] == ["Ready", "Calendar price changed"]
+    assert writes == []
+    rates[100] = 115
+    rows, _ = run(manager.apply_refresh(token))
+    assert rows[0]["status"] == "Calendar price changed"
+    assert writes == []
+    rates[100] = 110
+    _, token = run(manager.refresh_preview())
+    rows, _ = run(manager.apply_refresh(token))
+    assert [row["status"] for row in rows] == ["Updated", "Calendar price changed"]
+    assert rates == {100: 99, 200: 107}
+    assert writes == [100]
+    assert db.one("SELECT rate,snapshot_rate,stay_average_rate FROM extension_rates WHERE listing_id=100") == {
+        "rate": "99.00", "snapshot_rate": "99.00", "stay_average_rate": "90.00",
+    }

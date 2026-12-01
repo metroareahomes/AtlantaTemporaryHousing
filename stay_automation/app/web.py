@@ -1172,6 +1172,16 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
                     config=config, schedule=schedule, enabled_since=enabled_since,
                     report_rows=rows, report_totals=totals)
 
+    @app.get("/extension-pricing-refresh", response_class=HTMLResponse)
+    async def preview_extension_pricing_refresh(request: Request):
+        rows, token = await syncer.extension_pricing.refresh_preview()
+        return page(request, "extension_pricing_refresh.html", rows=rows, token=token, message=None)
+
+    @app.post("/extension-pricing-refresh", response_class=HTMLResponse)
+    async def apply_extension_pricing_refresh(request: Request, token: str = Form(...)):
+        rows, message = await syncer.extension_pricing.apply_refresh(token)
+        return page(request, "extension_pricing_refresh.html", rows=rows, token=None, message=message)
+
     @app.post("/extension-pricing-save")
     async def extension_pricing_save(request: Request):
         form = await request.form()
