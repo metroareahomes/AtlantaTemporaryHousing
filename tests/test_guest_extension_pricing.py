@@ -538,3 +538,63 @@ def test_portfolio_refresh_lowers_old_markup_and_preserves_changed_calendar_rate
     assert db.one("SELECT rate,snapshot_rate,stay_average_rate FROM extension_rates WHERE listing_id=100") == {
         "rate": "99.00", "snapshot_rate": "99.00", "stay_average_rate": "90.00",
     }
+
+
+@pytest.mark.parametrize("checkout,outlook,hold_end,rebuild", [
+    ("2030-06-10", "declined", None, False),
+    ("2030-06-10", "considering", None, False),
+    ("2030-06-10", "requested", date(2030, 6, 15), True),
+    ("2030-06-15", "confirmed", date(2030, 6, 20), True),
+])
+def test_checkout_change_rebuild_requires_evidence_beyond_new_checkout(
+        monkeypatch, checkout, outlook, hold_end, rebuild):
+    import asyncio
+    from contextlib import nullcontext
+
+    import httpx
+
+    from app import extension_preview
+    from app.db import DB
+    from app.extension_pricing import ExtensionPricing
+
+    class Hostaway:
+        async def reservation(self, rid):
+            return {"id": rid, "status": "modified", "listingMapId": 100,
+                    "arrivalDate": "2030-06-01", "departureDate": checkout}
+
+    async def review(_, client, row):
+        row.update(departure_date=checkout, extension_status=outlook)
+        if hold_end is not None:
+            row["hold_end"] = hold_end
+
+    monkeypatch.setattr(extension_preview, "review_reservation", review)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_: nullcontext())
+    db = DB(":memory:")
+    db.execute(
+        "INSERT INTO reservations(id,listing_id,guest_name,status,active,arrival_date,departure_date,"
+        "check_in_at,check_out_at,updated_at) VALUES (9,100,'Guest','modified',1,'2030-06-01',?,"
+        "'2030-06-01T16:00:00-04:00',?,CURRENT_TIMESTAMP)", (checkout, f"{checkout}T10:00:00-04:00"),
+    )
+    db.execute(
+        "INSERT INTO extension_rates(listing_id,night,rate,reservation_id,checkout_night) "
+        "VALUES (100,'2030-06-12','135',9,'2030-06-12')",
+    )
+    now = datetime(2030, 6, 8, 12, tzinfo=TZ)
+    pricing = ExtensionPricing(SimpleNamespace(
+        db=db, hostaway=Hostaway(), extension_calendar_lock=asyncio.Lock(), now=lambda: now,
+        settings=SimpleNamespace(default_checkout_hour=10, extension_ai_api_key="testing"),
+    ))
+    actions = []
+
+    async def release(listing, rid, old, hold):
+        actions.append(("release", listing, rid, old))
+        db.execute("UPDATE extension_rates SET tracking=0")
+
+    async def start(rid, today, rules, *, clock, expected_checkout):
+        actions.append(("start", rid, expected_checkout.isoformat()))
+
+    monkeypatch.setattr(pricing, "release_checkout", release)
+    monkeypatch.setattr(pricing, "start_extension", start)
+    assert run(pricing.review_changed_checkouts(now, {})) == {(100, 9)}
+    assert actions == [("release", 100, 9, "2030-06-12")] + ([("start", 9, checkout)] if rebuild else [])
+    assert run(pricing.review_changed_checkouts(now, {})) == set()

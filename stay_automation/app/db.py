@@ -78,6 +78,12 @@ CREATE TABLE IF NOT EXISTS extension_checkout_holds (
     original_note TEXT NOT NULL,
     PRIMARY KEY (listing_id, night)
 );
+CREATE TABLE IF NOT EXISTS extension_checkout_reviews (
+    listing_id INTEGER NOT NULL,
+    reservation_id INTEGER NOT NULL,
+    old_checkout TEXT NOT NULL,
+    PRIMARY KEY (listing_id, reservation_id, old_checkout)
+);
 CREATE TABLE IF NOT EXISTS extension_booking_events (
     reservation_id INTEGER NOT NULL,
     listing_id INTEGER NOT NULL,
