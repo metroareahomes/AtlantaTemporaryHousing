@@ -22,6 +22,7 @@ class Settings:
     default_checkin_hour: int = 15
     default_checkout_hour: int = 10
     extension_ai_api_key: str = ""
+    extension_booking_markups: str = "{}"
     bentley_monthly_discount_pilot: bool = False
     portfolio_monthly_discount: bool = False
 
@@ -48,6 +49,7 @@ def load_settings() -> Settings:
             db_path="/data/stay.db",
             is_addon=True,
             extension_ai_api_key=str(options.get("extension_ai_api_key", "")),
+            extension_booking_markups=str(options.get("extension_booking_markups", "{}")),
             bentley_monthly_discount_pilot=options.get("bentley_monthly_discount_pilot", True) is True,
             portfolio_monthly_discount=options.get("portfolio_monthly_discount", True) is True,
         )
@@ -65,4 +67,5 @@ def load_settings() -> Settings:
         db_path=os.environ.get("DB_PATH", "data/stay.db"),
         is_addon=False,
         extension_ai_api_key=os.environ.get("EXTENSION_AI_API_KEY", ""),
+        extension_booking_markups=os.environ.get("EXTENSION_BOOKING_MARKUPS", "{}"),
     )

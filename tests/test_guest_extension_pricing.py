@@ -639,3 +639,75 @@ def test_refresh_preview_includes_mike_holds_and_calendar_rates():
     assert proposed["current"] == "95"
     assert proposed["target"] == "99.00"
     assert db.query("SELECT night FROM extension_rates") == [{"night": "2030-06-13"}]
+
+
+def test_vrbo_average_removes_original_markup_and_counts_the_monthly_discount_once():
+    from decimal import Decimal
+
+    from app.extension_pricing import ExtensionPricing
+
+    class Hostaway:
+        async def finance_fields(self, _):
+            return [
+                {"name": "baseRate", "total": "3450.00"},
+                {"name": "monthlyDiscount", "type": "discount", "total": "-345.00"},
+                {"name": "cleaningFee", "total": "170.00"},
+            ]
+
+    pricing = ExtensionPricing(SimpleNamespace(
+        db=DB(":memory:"), hostaway=Hostaway(),
+        settings=SimpleNamespace(extension_booking_markups='{"42": 15}'),
+    ))
+    reservation = {"channelName": "Vrbo", "monthlyDiscount": -345}
+    assert run(pricing.booked_stay_average(42, 30, reservation)) == Decimal("90")
+    with pytest.raises(ValueError, match="Original channel markup"):
+        run(pricing.booked_stay_average(43, 30, reservation))
+
+
+def test_night_seven_uses_fresh_average_after_pricelabs():
+    import asyncio
+
+    from app.db import DB
+    from app.extension_pricing import ExtensionPricing
+
+    checkout = date(2030, 6, 12)
+    nights = [(checkout + timedelta(days=i)).isoformat() for i in range(7)]
+    calendar = {night: {"date": night, "price": 150, "status": "blocked"} for night in nights}
+    finance_calls = []
+
+    class Hostaway:
+        async def reservation(self, _):
+            return {"status": "new", "listingMapId": 100, "arrivalDate": "2030-06-02",
+                    "departureDate": nights[0]}
+
+        async def listing_details(self, _):
+            return {"listingTags": ["Mike"]}
+
+        async def finance_fields(self, _):
+            finance_calls.append(rent)
+            return [{"name": "baseRate", "total": rent}]
+
+        async def pricing_calendar(self, _, first, last):
+            return [dict(calendar[night]) for night in nights if first <= night <= last]
+
+        async def apply_calendar_intervals(self, _, intervals):
+            for row in intervals:
+                calendar[row["startDate"]]["price"] = row["price"]
+
+    rent = 1000
+    db = DB(":memory:")
+    db.set_setting("extension_checkout_holds_backfilled", "1")
+    config = dict(DEFAULTS, enabled=True, use_stay_average=True, percent="10")
+    db.set_setting(SETTINGS_KEY, json.dumps({"owners": {"Mike": config}}))
+    now = datetime(2030, 6, 11, 4, tzinfo=TZ)
+    manager = ExtensionPricing(SimpleNamespace(
+        db=db, hostaway=Hostaway(), now=lambda: now, extension_calendar_lock=asyncio.Lock(),
+    ))
+    run(manager.start_extension(42, now.date(), {"Mike": config}))
+    assert db.one("SELECT rate FROM extension_rates WHERE night=?", (nights[-1],))["rate"] == "150"
+    rent = 1200
+    calendar[nights[-1]]["price"] = 115
+    run(manager.tick())
+    assert calendar[nights[-1]]["price"] == 132
+    assert calendar[nights[0]]["price"] == 150
+    assert finance_calls == [1000, 1200]

@@ -1,3 +1,9 @@
+## 0.6.124
+
+- Refresh booked rent and recorded discounts before the overnight seven-night extension reprice.
+- In the Stay Automation Configuration tab, set `extension_booking_markups` to a JSON object of confirmed original channel percentages. A reservation key such as `"71018245"` overrides a listing and channel key such as `"listing:118493:vrbo"`. Use a listing value only where it also applies to the booking being priced. Use an explicit zero for a channel booking with no markup.
+- Booked-average pricing waits for a confirmed markup for Vrbo and Airbnb reservations.
+
 ## 0.6.117
 
 - Add Mike’s Extend My Stay link under Direct booking.
