@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% set active = 'extension-pricing' %}
+{% block body %}
+<div class="page-head"><h1>Recalculate active extension pricing</h1></div>
+<a href="extension-pricing">Back to Guest Extension Pricing</a>
+<section class="panel">
+<p>Review Kurt’s and Mike’s existing stay-average holds. Prices that changed since the automation recorded them are flagged for review.</p>
+{% if message %}<p role="status">{{ message }}</p>{% endif %}
+{% if rows %}
+<div style="overflow-x:auto"><table>
+<thead><tr><th>Owner</th><th>Property</th><th>Night</th><th>Calendar rate</th><th>Saved target</th><th>Corrected target</th><th>Status</th></tr></thead>
+<tbody>
+{% for row in rows %}
+<tr><td>{{ row.owner or '—' }}</td><td>{{ row.property }}</td><td>{{ row.night }}</td><td>{{ row.current or '—' }}</td><td>{{ row.rate }}</td><td>{{ row.target or '—' }}</td><td>{{ row.status }}</td></tr>
+{% endfor %}
+</tbody>
+</table></div>
+{% else %}<p>No active stay-average pricing holds.</p>{% endif %}
+{% if token and rows | selectattr('status', 'equalto', 'Ready') | list %}
+<form method="post" action="extension-pricing-refresh">
+<input type="hidden" name="token" value="{{ token }}">
+<button>Apply ready price changes</button>
+</form>
+{% elif not token %}
+<a href="extension-pricing-refresh">Run another preview</a>
+{% endif %}
+</section>
+{% endblock %}

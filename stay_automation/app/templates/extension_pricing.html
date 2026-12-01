@@ -16,7 +16,7 @@
 <h3>How the nightly rate is calculated</h3>
 <ul>
 <li><strong>Calendar rate.</strong> Apply the adjustment to each eligible night’s Hostaway rate. A 10% markup raises a $200 night to $220. A 10% discount lowers it to $180.</li>
-<li><strong>Booked stay average.</strong> Divide the original accommodation charge by the number of booked nights, then add any markup. A $1,500 accommodation charge over 10 nights averages $150. With a 10% markup, the target is $165. A night already priced at $180 stays at $180.</li>
+<li><strong>Booked stay average.</strong> Divide the accommodation charge after applied discounts by the number of booked nights, then add any markup. A $1,500 accommodation charge over 10 nights averages $150. With a 10% markup, the target is $165. A night already priced at $180 stays at $180.</li>
 </ul>
 <p>Stay Automation saves the original and adjusted rates for each tracked night, so repeat requests or overnight rewrites use the saved rate and avoid compounding the adjustment.</p>
 
@@ -58,6 +58,10 @@
 </div>
 <button>Save settings</button>
 </form>
+</section>
+<section class="panel">
+<h2>Active extension pricing</h2>
+<a href="extension-pricing-refresh">Preview recalculation for Kurt and Mike</a>
 </section>
 <section class="panel">
 <h2>Booked marked-up nights{% if owner %} for {{ owner }}{% endif %}</h2>
