@@ -567,9 +567,25 @@ class ExtensionPricing:
         tracking = self.db.query(
             "SELECT rates.*, COALESCE(properties.name, CAST(rates.listing_id AS TEXT)) AS property "
             "FROM extension_rates AS rates LEFT JOIN properties ON properties.hostaway_listing_id=rates.listing_id "
-            "WHERE rates.tracking=1 AND rates.use_stay_average=1 AND rates.night>=? "
+            "WHERE rates.tracking=1 AND rates.night>=? "
             "ORDER BY rates.owner,rates.listing_id,rates.night", (local.date().isoformat(),),
         )
+        holds_without_pricing = self.db.query("""
+            WITH holds AS (
+                SELECT listing_id, reservation_id, night FROM extension_live_holds
+                WHERE hold_label = 'Guest extension hold'
+                UNION SELECT listing_id, reservation_id, night FROM extension_checkout_holds
+            )
+            SELECT holds.*, p.owner_scope AS owner,
+                   COALESCE(p.name, CAST(holds.listing_id AS TEXT)) AS property
+            FROM holds LEFT JOIN properties p ON p.hostaway_listing_id = holds.listing_id
+            WHERE holds.night >= ? AND NOT EXISTS (
+                SELECT 1 FROM extension_rates rates
+                WHERE rates.listing_id = holds.listing_id AND rates.night = holds.night
+                  AND rates.reservation_id = holds.reservation_id AND rates.tracking = 1
+            )
+            ORDER BY owner, property, holds.night
+        """, (local.date().isoformat(),))
         reservations = {}
         rows = []
         for rate in tracking:
@@ -580,6 +596,9 @@ class ExtensionPricing:
             config = rules.get(rate["owner"])
             if not config or not config["enabled"]:
                 row["status"] = "Pricing disabled"
+                continue
+            if not rate["use_stay_average"]:
+                row["status"] = "Uses calendar-rate pricing"
                 continue
             if SYNC_TIME <= clock < config["restore"]:
                 row["status"] = "Waiting for PriceLabs sync"
@@ -628,6 +647,15 @@ class ExtensionPricing:
                     row["status"] = "Ready"
             except Exception:
                 row["status"] = "Could not verify reservation or calendar"
+        for hold in holds_without_pricing:
+            config = rules.get(hold["owner"])
+            if config is None:
+                status = "Owner tag unconfirmed"
+            elif not config["enabled"]:
+                status = "Pricing disabled for owner"
+            else:
+                status = "Extension hold with no saved price"
+            rows.append(hold | {"status": status})
         return rows
 
     async def _refresh_calendar_day(self, listing, start, night):
