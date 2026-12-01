@@ -3,18 +3,18 @@
 <div class="page-head"><h1>Recalculate active extension pricing</h1></div>
 <a href="extension-pricing">Back to Guest Extension Pricing</a>
 <section class="panel">
-<p>Review Kurt’s and Mike’s existing stay-average holds. Prices that changed since the automation recorded them are flagged for review.</p>
+<p>Review recorded extension holds and tracked prices for Kurt and Mike. Only saved stay-average prices can be recalculated here. Calendar-rate prices and holds without a saved price are shown for review.</p>
 {% if message %}<p role="status">{{ message }}</p>{% endif %}
 {% if rows %}
 <div style="overflow-x:auto"><table>
 <thead><tr><th>Owner</th><th>Property</th><th>Night</th><th>Calendar rate</th><th>Saved target</th><th>Corrected target</th><th>Status</th></tr></thead>
 <tbody>
 {% for row in rows %}
-<tr><td>{{ row.owner or '—' }}</td><td>{{ row.property }}</td><td>{{ row.night }}</td><td>{{ row.current or '—' }}</td><td>{{ row.rate }}</td><td>{{ row.target or '—' }}</td><td>{{ row.status }}</td></tr>
+<tr><td>{{ row.owner or '—' }}</td><td>{{ row.property }}</td><td>{{ row.night }}</td><td>{{ row.current or '—' }}</td><td>{{ row.rate or '—' }}</td><td>{{ row.target or '—' }}</td><td>{{ row.status }}</td></tr>
 {% endfor %}
 </tbody>
 </table></div>
-{% else %}<p>No active stay-average pricing holds.</p>{% endif %}
+{% else %}<p>No upcoming extension holds or tracked prices found.</p>{% endif %}
 {% if token and rows | selectattr('status', 'equalto', 'Ready') | list %}
 <form method="post" action="extension-pricing-refresh">
 <input type="hidden" name="token" value="{{ token }}">

@@ -598,3 +598,28 @@ def test_checkout_change_rebuild_requires_evidence_beyond_new_checkout(
     assert run(pricing.review_changed_checkouts(now, {})) == {(100, 9)}
     assert actions == [("release", 100, 9, "2030-06-12")] + ([("start", 9, checkout)] if rebuild else [])
     assert run(pricing.review_changed_checkouts(now, {})) == set()
+
+
+def test_refresh_preview_includes_mike_holds_and_calendar_rates():
+    from app.db import DB
+    from app.extension_pricing import ExtensionPricing
+
+    db = DB(":memory:")
+    db.set_setting(SETTINGS_KEY, json.dumps({"owners": {"Mike": dict(DEFAULTS, enabled=True)}}))
+    db.execute("INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES (200,'Mike home','Mike')")
+    db.execute(
+        "INSERT INTO extension_live_holds(listing_id,night,reservation_id,marker,original_note,hold_label) "
+        "VALUES (200,'2030-06-12',9,'marker','','Guest extension hold')"
+    )
+    db.execute(
+        "INSERT INTO extension_rates(listing_id,night,reservation_id,rate,owner) "
+        "VALUES (200,'2030-06-13',9,'150','Mike')"
+    )
+    pricing = ExtensionPricing(SimpleNamespace(
+        db=db, now=lambda: datetime(2030, 6, 11, 12, tzinfo=TZ),
+    ))
+    rows, _ = run(pricing.refresh_preview())
+    assert {(row["night"], row["owner"], row["status"]) for row in rows} == {
+        ("2030-06-12", "Mike", "Extension hold with no saved price"),
+        ("2030-06-13", "Mike", "Uses calendar-rate pricing"),
+    }
