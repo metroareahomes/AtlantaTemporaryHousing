@@ -1,3 +1,7 @@
+## 0.6.127
+
+- Open the Guest Journey Log inside Home Assistant, including CSV downloads, using the existing staff pairing.
+
 ## 0.6.126
 
 - Open the Guest Journey Log from Direct booking using Home Assistant staff sign-in.
