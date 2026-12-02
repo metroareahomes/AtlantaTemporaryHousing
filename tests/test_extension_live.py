@@ -20,7 +20,8 @@ def test_uncertain_dates_never_authorize_release():
     assert releasable == set()
 
 
-def test_kurt_hold_then_release_only_owned_extension_night(syncer):
+@pytest.mark.parametrize("status, original_note", [("considering", ""), ("requested", "Prior checkout note")])
+def test_kurt_hold_then_release_only_owned_extension_night(syncer, status, original_note):
     syncer.db.execute(
         "INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES(101,'Kurt home','Kurt')"
     )
@@ -28,7 +29,7 @@ def test_kurt_hold_then_release_only_owned_extension_night(syncer):
     today = date(2026, 11, 27)
     existing = "2026-11-28"
     days = {
-        today.isoformat(): {"status": "available", "isAvailable": 1, "note": ""},
+        today.isoformat(): {"status": "available", "isAvailable": 1, "note": original_note},
         existing: {"status": "blocked", "isAvailable": 0, "note": "Host hold"},
     }
     writes = []
@@ -47,7 +48,7 @@ def test_kurt_hold_then_release_only_owned_extension_night(syncer):
         pricing_calendar=read, apply_calendar_intervals=write
     ))
     row = {"id": 17, "departure_date": today.isoformat(), "booked_turnover": [],
-           "extension_status": "considering", "hold_end": date(2026, 11, 29)}
+           "extension_status": status, "hold_end": date(2026, 11, 29)}
     run(update_holds(manager, 101, [row], today, False))
     run(update_holds(manager, 101, [row], today, False))
     row.update(hold_end=None, extension_status="unclear")
@@ -55,6 +56,7 @@ def test_kurt_hold_then_release_only_owned_extension_night(syncer):
     row["extension_status"] = "declined"
     run(update_holds(manager, 101, [row], today, False))
     assert writes == [(today.isoformat(), 0), (today.isoformat(), 1)]
+    assert days[today.isoformat()]["note"] == original_note
     assert days[existing]["note"] == "Host hold"
     assert not syncer.db.query("SELECT 1 FROM extension_live_holds")
 
