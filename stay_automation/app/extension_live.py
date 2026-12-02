@@ -181,6 +181,11 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
     original, releasable = calendar_plan(rows, today)
     trimmable = {plan["id"]: labels for plan, labels in adjusted}
     outlooks = {row["id"]: row.get("note", "") for row in rows if not row.get("error")}
+    dated_extension_checkouts = {
+        (row["id"], row["departure_date"]) for row in rows
+        if not row.get("error") and row.get("hold_end")
+        and row.get("extension_status") in ("requested", "confirmed")
+    }
     unknown_checkout = {
         row["id"] for row in rows
         if not row.get("error")
@@ -233,7 +238,9 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
             if target:
                 rid, label = target
                 marker = f"[Stay Automation hold {listing}/stay-{rid}]" if notes_enabled else daily_marker
-                if not owned_note and (note or day.get("status") not in (None, "", "available", "open")
+                checkout_hold = label == "Guest extension hold" and (rid, iso) in dated_extension_checkouts
+                if not owned_note and ((note and not checkout_hold)
+                                       or day.get("status") not in (None, "", "available", "open")
                                         or day.get("isAvailable") not in (1, "1", True)):
                     report["skipped"] += 1
                     continue
