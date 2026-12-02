@@ -181,6 +181,12 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
     original, releasable = calendar_plan(rows, today)
     trimmable = {plan["id"]: labels for plan, labels in adjusted}
     outlooks = {row["id"]: row.get("note", "") for row in rows if not row.get("error")}
+    unknown_checkout = {
+        row["id"] for row in rows
+        if not row.get("error")
+        and row.get("extension_status") in ("considering", "requested", "confirmed")
+        and not row.get("projected_turnover")
+    }
     owned = {
         date.fromisoformat(item["night"]): item for item in db.query(
             "SELECT * FROM extension_live_holds WHERE listing_id=? AND night>=?",
@@ -204,7 +210,11 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
             label = old["hold_label"]
             if not label and previous and previous[0] == old["reservation_id"]:
                 label = previous[1]
-            if label not in trimmable.get(old["reservation_id"], ()):
+            obsolete_projection = (
+                label == "Turnover after proposed extension"
+                and old["reservation_id"] in unknown_checkout
+            )
+            if not obsolete_projection and label not in trimmable.get(old["reservation_id"], ()):
                 continue
         try:
             day, = await hostaway.pricing_calendar(listing, iso, iso)
