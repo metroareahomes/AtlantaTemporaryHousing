@@ -1,3 +1,8 @@
+## 0.6.137
+
+- Supply the confirmed checkout date when reviewing checkout changes.
+- Identify the Hostaway operation and HTTP status in monthly-discount errors when available.
+
 ## 0.6.136
 
 - Use the thermostat’s allowed target when checking vacant setpoints and pace repeat writes to a limited target using the existing thermostat retry interval.
