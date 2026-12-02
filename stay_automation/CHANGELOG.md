@@ -1,3 +1,7 @@
+## 0.6.136
+
+- Use the thermostat’s allowed target when checking vacant setpoints and pace repeat writes to a limited target using the existing thermostat retry interval.
+
 ## 0.6.135
 
 - Release future calendar blocks owned by the automation when a confirmed shorter stay makes those holds obsolete.

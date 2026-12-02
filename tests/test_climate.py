@@ -651,6 +651,19 @@ def test_vacant_drift_corrected_again_same_day_before_reset_hour(cm):
     assert len(cm.ha.sets) == 1
 
 
+def test_limited_vacant_target_does_not_rewrite_on_each_check(cm):
+    thermostat = cm.ha.climate["climate.maple"]
+    thermostat.update(state="heat", target_temp=68, min_temp=60, max_temp=80)
+    tick(cm, at("2030-12-10T15:35"))
+    tick(cm, at("2030-12-10T15:40"))  # Home Assistant reports the allowed target.
+    thermostat["target_temp"] = 68
+    tick(cm, at("2030-12-10T15:46"))  # A later refresh reports a mismatch.
+    assert cm.ha.sets == [("climate.maple", 60.0, None, None)]
+    assert cm.db.one("SELECT COUNT(*) AS count FROM events WHERE kind = 'thermostat.limited'")["count"] == 1
+    tick(cm, at("2030-12-10T16:35"))  # Persistent drift can be corrected after the retry interval.
+    assert cm.ha.sets == [("climate.maple", 60.0, None, None)] * 2
+
+
 def test_vacant_drift_is_quiet_but_failure_and_offline_still_warn(cm):
     from app.web import dashboard_rows
     cm.s.now = lambda: at("2030-12-10T01:00")

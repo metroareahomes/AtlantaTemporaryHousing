@@ -346,18 +346,22 @@ class ClimateManager:
                 self.db.log("thermostat.adopted", f"{t['name']}: stay already under way, left as it is",
                             property_id=t["property_id"])
             return "skip"  # daily resets have their own paced queue
-        summer_now = is_summer(now.date(), cfg["summer_start_month"], cfg["summer_end_month"])
-        vacant_target = _clamped_policy_target(t, setpoint("vacant", summer_now, cfg))
-        vacant_drift = mode == "vacant" and (
-            t["state"] != ("cool" if summer_now else "heat")
-            or not took_effect(target_call(t, vacant_target, summer_now), t))
-        if not vacant_drift and not should_apply(mode, t["last_mode"], last_applied, now, cfg["vacant_reset_hour"],
-                            occupying["id"] if occupying else None, t.get("last_reservation_id")):
-            return "skip"
-
         summer = is_summer(now.date(), cfg["summer_start_month"], cfg["summer_end_month"])
         wanted = setpoint(mode, summer, cfg)
+        target = _clamped_policy_target(t, wanted)
         want_mode = "cool" if summer else "heat"
+        in_season_mode = t["state"] == want_mode
+        at_target = in_season_mode and took_effect(target_call(t, target, summer), t)
+        vacant_drift = mode == "vacant" and not at_target
+        if not vacant_drift and not should_apply(mode, t["last_mode"], last_applied, now, cfg["vacant_reset_hour"],
+                                               occupying["id"] if occupying else None, t.get("last_reservation_id")):
+            return "skip"
+
+        # A limited setpoint can appear to drift again as the integration refreshes.
+        # Pace repeat writes while still correcting real drift after the retry interval.
+        if (vacant_drift and in_season_mode and target != wanted and t["last_mode"] == mode
+                and last_applied and now < last_applied + timedelta(minutes=cfg["therm_retry_minutes"])):
+            return "skip"
         waiting = bool(t["retry_after"] and datetime.fromisoformat(t["retry_after"]) > now)
 
         logged_limit = False
@@ -365,23 +369,21 @@ class ClimateManager:
         def _clamp(current: dict[str, Any], raw: int) -> int:
             nonlocal logged_limit
             low, high = current.get("min_temp"), current.get("max_temp")
-            if low is not None and high is not None and not low <= raw <= high:
-                limited = int(min(max(raw, low), high))
+            limited = _clamped_policy_target(current, raw)
+            if limited != raw:
                 if not logged_limit:
                     self.db.log("thermostat.limited",
                                 f"{current['name']}: wanted {raw}° but the thermostat only allows "
                                 f"{low:g}-{high:g}°; using {limited}°",
                                 level="warning", property_id=current["property_id"])
                     logged_limit = True
-                return limited
-            return raw
+            return limited
 
-        if t["state"] == want_mode:
-            target = _clamp(t, wanted)
-            if took_effect(target_call(t, target, summer), t):
-                self._recorded(t, mode, target, summer, already=True,
-                               reservation_id=occupying["id"] if occupying else None)
-                return "record"
+        if at_target:
+            _clamp(t, wanted)
+            self._recorded(t, mode, target, summer, already=True,
+                           reservation_id=occupying["id"] if occupying else None)
+            return "record"
         if waiting:
             return "skip"
         if not allow_write:
