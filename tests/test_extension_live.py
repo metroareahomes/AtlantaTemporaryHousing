@@ -359,8 +359,30 @@ def test_lower_turnover_limit_releases_legacy_holds_but_preserves_extension(sync
 def test_30_night_override_preserves_friday_start_and_existing_fallback():
     friday = date(2026, 12, 4)
     rules = {"turnover_long_friday": 2, "turnover_30_plus": 0}
-    weekend = [date(2026, 12, 5), date(2026, 12, 6)]
+    weekend = [date(2026, 12, 4), date(2026, 12, 5)]
     assert turnover_override(friday - timedelta(days=29), friday, rules) == weekend
     assert turnover_override(friday - timedelta(days=30), friday, rules) == []
     del rules["turnover_30_plus"]
     assert turnover_override(friday - timedelta(days=30), friday, rules) == weekend
+
+
+def test_dated_request_replaces_booked_turnover():
+    checkout = date(2026, 12, 1)
+    proposed = date(2026, 12, 3)
+    row = {
+        "id": 17,
+        "departure_date": checkout.isoformat(),
+        "extension_status": "requested",
+        "hold_end": proposed,
+        "booked_turnover": [checkout, date(2026, 12, 5)],
+        "projected_turnover": [proposed],
+    }
+
+    desired, releasable = calendar_plan([row], checkout)
+
+    assert desired == {
+        checkout: (17, "Guest extension hold"),
+        date(2026, 12, 2): (17, "Guest extension hold"),
+        proposed: (17, "Turnover after proposed extension"),
+    }
+    assert releasable == {17}

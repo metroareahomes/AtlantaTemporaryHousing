@@ -1,3 +1,7 @@
+## 0.6.129
+
+- Reconcile dated extension holds with projected turnover, clear obsolete automation-owned notes and blocks, and start Friday turnover on checkout day.
+
 ## 0.6.127
 
 - Open the Guest Journey Log inside Home Assistant, including CSV downloads, using the existing staff pairing.

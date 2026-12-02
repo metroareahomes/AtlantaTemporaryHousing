@@ -32,7 +32,7 @@ def test_turnover_nights_by_stay_length():
     from datetime import date, timedelta
 
     friday = date(2026, 11, 27)
-    for length, offsets in [(1, []), (3, []), (4, [0]), (14, [0]), (15, [1, 2, 3])]:
+    for length, offsets in [(1, []), (3, []), (4, [0]), (14, [0]), (15, [0, 1, 2])]:
         assert extension_preview.turnover_nights(friday - timedelta(days=length), friday) == [
             friday + timedelta(days=offset) for offset in offsets
         ]

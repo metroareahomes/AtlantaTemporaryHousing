@@ -55,8 +55,7 @@ def turnover_override(arrival, checkout, rules):
         count = rules.get("turnover_30_plus", count)
     if count is None:
         return None
-    start = 1 if band == "long" and checkout.weekday() == 4 else 0
-    return [checkout + timedelta(days=start + offset) for offset in range(count)]
+    return [checkout + timedelta(days=offset) for offset in range(count)]
 
 
 def displayed_turnover_nights(rules):
@@ -108,14 +107,20 @@ def calendar_plan(rows, today):
     desired, releasable = {}, set()
     for row in rows:
         rid = row["id"]
-        for night in row.get("booked_turnover", []):
+        end = row.get("hold_end")
+        # A dated request supersedes turnover based on the booked checkout.
+        projected = (
+            not row.get("error") and end and row.get("projected_turnover") is not None
+            and (row.get("extension_status") in ("requested", "confirmed")
+                 or end == row.get("firm_hold_end"))
+        )
+        for night in (() if projected else row.get("booked_turnover", [])):
             if night >= today:
                 desired.setdefault(night, (rid, "Turnover hold"))
         if row.get("error"):
             continue
         checkout = date.fromisoformat(row["departure_date"])
-        end = row.get("hold_end")
-        if (end and end == row.get("firm_hold_end")) or row.get("extension_status") == "declined":
+        if projected or (end and end == row.get("firm_hold_end")) or row.get("extension_status") == "declined":
             releasable.add(rid)
         if end:
             for offset in range((end - checkout).days):
@@ -163,7 +168,7 @@ def unreserved(day):
 
 def owns_hold(day, record, daily_marker, listing):
     note = day.get("note") or ""
-    return blocked(day) and any(is_hold_note(note, marker) for marker in (
+    return any(is_hold_note(note, marker) for marker in (
         record["marker"], daily_marker, f"[Stay Automation hold {listing}/stay-{record['reservation_id']}]",
     ))
 
@@ -208,18 +213,24 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                 continue
             note = day.get("note") or ""
             daily_marker = f"[Stay Automation hold {listing}/{iso}]"
-            owned_block = old and owns_hold(day, old, daily_marker, listing)
+            owned_note = old and owns_hold(day, old, daily_marker, listing)
+            if owned_note and not blocked(day) and (
+                day.get("status") not in (None, "", "available", "open")
+                or day.get("isAvailable") not in (1, "1", True)
+            ):
+                report["skipped"] += 1
+                continue
             if target:
                 rid, label = target
                 marker = f"[Stay Automation hold {listing}/stay-{rid}]" if notes_enabled else daily_marker
-                if not owned_block and (note or day.get("status") not in (None, "", "available", "open")
+                if not owned_note and (note or day.get("status") not in (None, "", "available", "open")
                                         or day.get("isAvailable") not in (1, "1", True)):
                     report["skipped"] += 1
                     continue
-                if owned_block and old["reservation_id"] != rid and old["reservation_id"] not in releasable:
+                if owned_note and old["reservation_id"] != rid and old["reservation_id"] not in releasable:
                     continue
                 text = calendar_hold_note(marker, label, outlooks.get(rid)) if notes_enabled else marker
-                if owned_block and note == text and old["reservation_id"] == rid:
+                if owned_note and blocked(day) and note == text and old["reservation_id"] == rid:
                     if old["hold_label"] != label:
                         db.execute("UPDATE extension_live_holds SET hold_label=? WHERE listing_id=? AND night=?",
                                    (label, listing, iso))
@@ -227,11 +238,11 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                 db.execute(
                     "INSERT OR REPLACE INTO extension_live_holds "
                     "(listing_id, night, reservation_id, marker, original_note, hold_label) VALUES(?,?,?,?,?,?)",
-                    (listing, iso, rid, marker, old["original_note"] if owned_block else note, label),
+                    (listing, iso, rid, marker, old["original_note"] if owned_note else note, label),
                 )
                 payload = {"isAvailable": 0, "note": text}
             else:
-                if not owned_block:
+                if not owned_note:
                     continue
                 payload = {"isAvailable": 1, "note": old["original_note"]}
             changes.append((night, payload))
@@ -255,7 +266,9 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
             if payload["isAvailable"]:
                 iso = first.isoformat()
                 current, = await hostaway.pricing_calendar(listing, iso, iso)
-                if not owns_hold(current, owned[first], f"[Stay Automation hold {listing}/{iso}]", listing):
+                if not unreserved(current) or not owns_hold(
+                    current, owned[first], f"[Stay Automation hold {listing}/{iso}]", listing
+                ):
                     report["skipped"] += 1
                     continue
             await hostaway.apply_calendar_intervals(listing, [

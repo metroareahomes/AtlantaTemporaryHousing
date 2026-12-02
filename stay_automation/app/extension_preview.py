@@ -24,9 +24,7 @@ def turnover_nights(arrival, checkout):
         return []
     if length <= 14:
         return [checkout]
-    if checkout.weekday() == 4:
-        return [checkout + timedelta(days=i) for i in (1, 2, 3)]
-    count = 3 if checkout.weekday() == 5 else 2
+    count = 3 if checkout.weekday() in (4, 5) else 2
     return [checkout + timedelta(days=i) for i in range(count)]
 
 
