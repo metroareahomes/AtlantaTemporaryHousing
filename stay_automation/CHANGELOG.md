@@ -1,3 +1,7 @@
+## 0.6.132
+
+- Refresh existing turnover and extension calendar notes every 30 minutes without reblocking dates that staff opened. Restore missing holds at 1 a.m. Atlanta time if they are still needed.
+
 ## 0.6.131
 
 - Hold an available checkout night for a dated extension request even when the night has a calendar note. Restore the prior note when releasing the hold.

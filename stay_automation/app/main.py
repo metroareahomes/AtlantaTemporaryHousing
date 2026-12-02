@@ -4,7 +4,9 @@ import logging
 import sys
 import threading
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Awaitable, Callable
+from zoneinfo import ZoneInfo
 
 import uvicorn
 
@@ -137,11 +139,27 @@ def build():
             if not complete:
                 await asyncio.sleep(60)
 
+    async def nightly_calendar_holds() -> None:
+        atlanta = ZoneInfo("America/New_York")
+        while True:
+            now = syncer.now().astimezone(atlanta)
+            next_run = now.replace(hour=1, minute=0, second=0, microsecond=0, fold=0)
+            if next_run.timestamp() <= now.timestamp():
+                next_run += timedelta(days=1)
+            await asyncio.sleep(next_run.timestamp() - now.timestamp())
+            for owner in ("Kurt", "Mike"):
+                await run_logged(
+                    "extension_live_nightly",
+                    lambda: run_extension_live(syncer, calendar_only=True, owner=owner, restore_holds=True),
+                    db,
+                )
+
     async def scheduler() -> None:
         # One chain so the startup sync finishes before the periodic loops begin.
         await run_logged("startup", startup, db)
         await asyncio.gather(
             monthly_discounts(),
+            nightly_calendar_holds(),
             listing_disclosures(),
             every(settings.sync_minutes, "sync", sync_with_alerts, db),
             every(settings.lock_discovery_minutes, "lock_discovery", discover, db),

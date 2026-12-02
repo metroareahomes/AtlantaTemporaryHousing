@@ -388,3 +388,54 @@ def test_dated_request_replaces_booked_turnover():
         proposed: (17, "Turnover after proposed extension"),
     }
     assert releasable == {17}
+
+
+def test_daytime_refresh_preserves_staff_unblocks_until_nightly_run(syncer):
+    syncer.db.execute(
+        "INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES(101,'Kurt home','Kurt')"
+    )
+    syncer.db.set_setting("extension_live_calendar", "1")
+    today = date(2026, 12, 1)
+    open_with_note = "2026-12-02"
+    without_note = "2026-12-03"
+    days = {
+        night: {"status": "available", "isAvailable": 1, "note": ""}
+        for night in (today.isoformat(), open_with_note, without_note)
+    }
+
+    async def read(listing, first, last):
+        return [days[first].copy()]
+
+    async def write(listing, intervals):
+        for interval in intervals:
+            night = date.fromisoformat(interval["startDate"])
+            end = date.fromisoformat(interval["endDate"])
+            while night <= end:
+                day = days[night.isoformat()]
+                day["note"] = interval["note"]
+                if "isAvailable" in interval:
+                    day["isAvailable"] = interval["isAvailable"]
+                    day["status"] = "available" if day["isAvailable"] else "blocked"
+                night += timedelta(days=1)
+
+    manager = SimpleNamespace(db=syncer.db, hostaway=SimpleNamespace(
+        pricing_calendar=read, apply_calendar_intervals=write,
+    ))
+    row = {"id": 17, "departure_date": today.isoformat(), "booked_turnover": [],
+           "extension_status": "requested", "hold_end": date(2026, 12, 4), "note": "Original outlook"}
+    run(update_holds(manager, 101, [row], today, True, restore_holds=True))
+    assert all(day["isAvailable"] == 0 for day in days.values())
+
+    days[open_with_note].update(status="available", isAvailable=1)
+    days[without_note].update(status="available", isAvailable=1, note="")
+    row["note"] = "Updated outlook"
+    run(update_holds(manager, 101, [row], today, True, restore_holds=False))
+
+    assert days[today.isoformat()]["isAvailable"] == 0
+    assert "Updated outlook" in days[today.isoformat()]["note"]
+    assert days[open_with_note]["isAvailable"] == 1
+    assert "Updated outlook" in days[open_with_note]["note"]
+    assert days[without_note] == {"status": "available", "isAvailable": 1, "note": ""}
+
+    run(update_holds(manager, 101, [row], today, True, restore_holds=True))
+    assert all(day["isAvailable"] == 0 and "Updated outlook" in day["note"] for day in days.values())

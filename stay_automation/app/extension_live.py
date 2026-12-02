@@ -173,7 +173,7 @@ def owns_hold(day, record, daily_marker, listing):
     ))
 
 
-async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=None, owner="Kurt"):
+async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=None, owner="Kurt", restore_holds=True):
     db, hostaway = syncer.db, syncer.hostaway
     rules = hold_settings(db, owner)
     adjusted = [apply_hold_rules(row, rules) for row in rows]
@@ -239,6 +239,9 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                 rid, label = target
                 marker = f"[Stay Automation hold {listing}/stay-{rid}]" if notes_enabled else daily_marker
                 checkout_hold = label == "Guest extension hold" and (rid, iso) in dated_extension_checkouts
+                if old and not owned_note and not restore_holds:
+                    report["skipped"] += 1
+                    continue
                 if not owned_note and ((note and not checkout_hold)
                                        or day.get("status") not in (None, "", "available", "open")
                                         or day.get("isAvailable") not in (1, "1", True)):
@@ -247,7 +250,7 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                 if owned_note and old["reservation_id"] != rid and old["reservation_id"] not in releasable:
                     continue
                 text = calendar_hold_note(marker, label, outlooks.get(rid)) if notes_enabled else marker
-                if owned_note and blocked(day) and note == text and old["reservation_id"] == rid:
+                if owned_note and (blocked(day) or not restore_holds) and note == text and old["reservation_id"] == rid:
                     if old["hold_label"] != label:
                         db.execute("UPDATE extension_live_holds SET hold_label=? WHERE listing_id=? AND night=?",
                                    (label, listing, iso))
@@ -257,7 +260,9 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                     "(listing_id, night, reservation_id, marker, original_note, hold_label) VALUES(?,?,?,?,?,?)",
                     (listing, iso, rid, marker, old["original_note"] if owned_note else note, label),
                 )
-                payload = {"isAvailable": 0, "note": text}
+                payload = {"note": text}
+                if restore_holds or not owned_note:
+                    payload["isAvailable"] = 0
             else:
                 if not owned_note:
                     continue
@@ -269,8 +274,8 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
     def interval_key(item):
         index, (night, payload) = item
         # Any skipped or protected night creates a gap between intervals.
-        if payload["isAvailable"]:
-            return night.toordinal(), 1, payload["note"]
+        if payload.get("isAvailable") != 0:
+            return night.toordinal(), payload.get("isAvailable"), payload["note"]
         return night.toordinal() - index, 0, payload["note"]
 
     for _, group in groupby(enumerate(changes), key=interval_key):
@@ -280,7 +285,7 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
         if not live_property(db, listing, owner) or not calendar_enabled_for(db, owner):
             return
         try:
-            if payload["isAvailable"]:
+            if payload.get("isAvailable") != 0:
                 iso = first.isoformat()
                 current, = await hostaway.pricing_calendar(listing, iso, iso)
                 if not unreserved(current) or not owns_hold(
@@ -298,19 +303,22 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
 
         for night, _ in interval:
             iso = night.isoformat()
-            holding = payload["isAvailable"] == 0
+            availability = payload.get("isAvailable")
             try:
                 verified, = await hostaway.pricing_calendar(listing, iso, iso)
-                if (holding != blocked(verified) or (verified.get("note") or "") != payload["note"]
-                        or (not holding and verified.get("isAvailable") not in (1, "1", True))):
+                if ((verified.get("note") or "") != payload["note"]
+                        or (availability == 0 and not blocked(verified))
+                        or (availability == 1 and (blocked(verified)
+                            or verified.get("isAvailable") not in (1, "1", True)))):
                     raise ValueError("Hostaway did not verify the calendar change")
             except (HostawayError, HTTPError, ValueError) as exc:
                 log_failed_night(db, listing, iso, report, exc)
                 continue
-            if not holding:
+            if availability == 1:
                 db.execute("DELETE FROM extension_live_holds WHERE listing_id=? AND night=?", (listing, iso))
             report["changes"] += 1
-            db.log("extension.live_calendar", f"Verified {'hold' if holding else 'release'} for listing {listing} on {iso}.")
+            action = {0: "hold", 1: "release", None: "note refresh"}[availability]
+            db.log("extension.live_calendar", f"Verified {action} for listing {listing} on {iso}.")
 
 def log_failed_night(db, listing, iso, report, exc):
     report["failed_nights"] = report.get("failed_nights", 0) + 1
@@ -324,12 +332,12 @@ def live_property(db, listing, owner="Kurt"):
                   (listing, owner)) is not None
 
 
-async def run_extension_live(syncer, *, calendar_only=False, owner="Kurt"):
+async def run_extension_live(syncer, *, calendar_only=False, owner="Kurt", restore_holds=False):
     async with syncer.extension_calendar_lock:
-        return await _review_live(syncer, calendar_only, owner)
+        return await _review_live(syncer, calendar_only, owner, restore_holds)
 
 
-async def _review_live(syncer, calendar_only, owner):
+async def _review_live(syncer, calendar_only, owner, restore_holds):
     db = syncer.db
     calendar_enabled = calendar_enabled_for(db, owner)
     selected = selected_properties(db, owner)
@@ -352,7 +360,10 @@ async def _review_live(syncer, calendar_only, owner):
             continue
         if calendar_enabled:
             try:
-                await update_holds(syncer, listing, rows, now.date(), listing in selected_properties(db, owner), report=report, owner=owner)
+                await update_holds(
+                    syncer, listing, rows, now.date(), listing in selected_properties(db, owner),
+                    report=report, owner=owner, restore_holds=restore_holds,
+                )
             except Exception:
                 failures += 1
                 db.log("extension.live_calendar_failed",
