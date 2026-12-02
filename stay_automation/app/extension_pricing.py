@@ -436,7 +436,8 @@ class ExtensionPricing:
                         key = self.s.settings.extension_ai_api_key
                         if not key:
                             continue
-                        row = {"id": rid, "listing_id": listing, "arrival_date": raw["arrivalDate"]}
+                        row = {"id": rid, "listing_id": listing, "arrival_date": raw["arrivalDate"],
+                               "departure_date": checkout.isoformat()}
                         async with httpx.AsyncClient(base_url="https://api.openai.com", timeout=30,
                                                      headers={"Authorization": f"Bearer {key}"}) as client:
                             await review_reservation(self.s, client, row)
