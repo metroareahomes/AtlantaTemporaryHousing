@@ -1,3 +1,7 @@
+## 0.6.130
+
+- Release obsolete projected turnover holds when the guest may still extend and the checkout date is unknown.
+
 ## 0.6.129
 
 - Reconcile dated extension holds with projected turnover, clear obsolete automation-owned notes and blocks, and start Friday turnover on checkout day.
