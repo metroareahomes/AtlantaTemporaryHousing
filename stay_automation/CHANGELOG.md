@@ -1,3 +1,7 @@
+## 0.6.131
+
+- Hold an available checkout night for a dated extension request even when the night has a calendar note. Restore the prior note when releasing the hold.
+
 ## 0.6.130
 
 - Release obsolete projected turnover holds when the guest may still extend and the checkout date is unknown.
