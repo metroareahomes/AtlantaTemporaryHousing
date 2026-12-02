@@ -208,6 +208,18 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
             "SELECT * FROM extension_live_holds WHERE listing_id=?", (listing,),
         )
     }
+    checkouts = {row["id"]: row["departure_date"] for row in rows if not row.get("error")}
+    shortened = {
+        row["id"] for row in rows if row["id"] in checkouts
+        and (row.get("previous_departure_date") or "") > checkouts[row["id"]]
+    }
+    shortened.update(
+        old["reservation_id"] for old in owned.values()
+        if old["reservation_id"] in checkouts
+        and (old["checkout_date"] or "") > checkouts[old["reservation_id"]]
+    )
+    releasable.update(shortened)
+    releasable.update(rid for rid, checkout in checkouts.items() if checkout < today.isoformat())
     if report is None:
         report = {"changes": 0, "candidates": 0, "skipped": 0}
     report["candidates"] += len(desired)
@@ -240,7 +252,8 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                 label == "Turnover after proposed extension"
                 and old["reservation_id"] in unknown_checkout
             )
-            if not obsolete_projection and label not in trimmable.get(old["reservation_id"], ()):
+            obsolete_turnover = label == "Turnover hold" and old["reservation_id"] in checkouts
+            if not obsolete_turnover and not obsolete_projection and label not in trimmable.get(old["reservation_id"], ()):
                 if not moving_note:
                     continue
                 clear_note_only = True
@@ -255,7 +268,8 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                 obsolete_notes.add(night)
                 changes.append((night, {"note": old["original_note"]}))
                 if night >= today and blocked(day):
-                    hold_records[night] = (old["reservation_id"], "", old["original_note"], old["hold_label"])
+                    hold_records[night] = (old["reservation_id"], "", old["original_note"],
+                                           old["hold_label"], old["checkout_date"])
                 continue
             if not unreserved(day) or clear_note_only:
                 report["skipped"] += bool(target)
@@ -293,11 +307,17 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                 if marker:
                     text = calendar_hold_note(marker, label, outlooks.get(rid)) if notes_enabled else marker
                 if owned_note and (blocked(day) or not restore_holds) and note == text and old["reservation_id"] == rid:
-                    if old["hold_label"] != label:
-                        db.execute("UPDATE extension_live_holds SET hold_label=? WHERE listing_id=? AND night=?",
-                                   (label, listing, iso))
+                    checkout = checkouts.get(rid)
+                    if old["hold_label"] != label or (checkout and old["checkout_date"] != checkout):
+                        db.execute(
+                            "UPDATE extension_live_holds SET hold_label=?, checkout_date=? WHERE listing_id=? AND night=?",
+                            (label, checkout or old["checkout_date"], listing, iso),
+                        )
                     continue
-                hold_records[night] = (rid, marker, original_note, label)
+                checkout = checkouts.get(rid)
+                if checkout is None and old and old["reservation_id"] == rid:
+                    checkout = old["checkout_date"]
+                hold_records[night] = (rid, marker, original_note, label, checkout)
                 payload = {"note": text}
                 if restore_holds or not owned_note:
                     payload["isAvailable"] = 0
@@ -375,7 +395,7 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
             if record:
                 db.execute(
                     "INSERT OR REPLACE INTO extension_live_holds "
-                    "(listing_id, night, reservation_id, marker, original_note, hold_label) VALUES(?,?,?,?,?,?)",
+                    "(listing_id, night, reservation_id, marker, original_note, hold_label, checkout_date) VALUES(?,?,?,?,?,?,?)",
                     (listing, iso, *record),
                 )
             elif availability == 1 or night in obsolete_notes:
@@ -412,9 +432,10 @@ async def _review_live(syncer, calendar_only, owner, restore_holds):
         return "Calendar holds are disabled."
     state = {}
     if owner == "Kurt":
-        await scan_kurt(syncer, state, turnover_only=not ai_enabled)
+        await scan_kurt(syncer, state, turnover_only=not ai_enabled, include_ended_holds=calendar_enabled)
     else:
-        await scan_extensions(syncer, state, owner=owner, turnover_only=not ai_enabled)
+        await scan_extensions(syncer, state, owner=owner, turnover_only=not ai_enabled,
+                              include_ended_holds=calendar_enabled)
     now = syncer.now()
     by_listing = {}
     for row in state["rows"]:

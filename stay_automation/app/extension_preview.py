@@ -225,15 +225,19 @@ async def review_reservation(syncer, client, row):
             or raw.get("status") not in ("new", "modified")):
         raise ValueError("Reservation changed")
     checkout = date.fromisoformat(raw["departureDate"])
-    if checkout < now.date():
+    ended = checkout < now.date()
+    if ended and not row.get("review_ended_hold"):
         raise ValueError("Reservation ended")
+    row["previous_departure_date"] = max(
+        row["departure_date"], raw.get("previousDepartureDate") or "",
+    )
     row["departure_date"] = checkout.isoformat()
     arrival = date.fromisoformat(raw.get("arrivalDate") or row["arrival_date"])
     row["arrival_date"] = arrival.isoformat()
     row["short_stay"] = 1 <= (checkout - arrival).days <= 3
     row["booked_turnover"] = turnover_nights(arrival, checkout)
     row["turnover_dates"] = ", ".join(day.strftime("%a, %b %d") for day in row["booked_turnover"]) or "None"
-    if client is None:
+    if client is None or ended:
         return
     thread = conversation(await syncer.hostaway.guest_messages(rid), rid,
                           syncer.settings.hostaway_account_id, syncer.now())
@@ -429,20 +433,29 @@ async def review_reservation(syncer, client, row):
     row["next_action"] += " Recheck the conversation and the hold before sending a follow-up."
 
 
-async def scan_kurt(syncer, state, *, turnover_only=False):
-    await scan_extensions(syncer, state, owner="Kurt", turnover_only=turnover_only)
+async def scan_kurt(syncer, state, *, turnover_only=False, include_ended_holds=False):
+    await scan_extensions(syncer, state, owner="Kurt", turnover_only=turnover_only,
+                          include_ended_holds=include_ended_holds)
 
 
-async def scan_extensions(syncer, state, *, owner, turnover_only=False, listing=0):
+async def scan_extensions(syncer, state, *, owner, turnover_only=False, listing=0,
+                          include_ended_holds=False):
     state.update(rows=[], running=True, completed=0, total=0)
     try:
+        now = syncer.now()
         rows = syncer.db.query("""
-            SELECT r.id, r.listing_id, r.guest_name, r.arrival_date, r.departure_date, p.name AS property
+            SELECT r.id, r.listing_id, r.guest_name, r.arrival_date, r.departure_date, p.name AS property,
+                   ? AS review_ended_hold
             FROM reservations r JOIN properties p ON p.hostaway_listing_id=r.listing_id
-            WHERE r.active=1 AND p.active=1 AND p.owner_scope=? AND julianday(r.check_out_at) > julianday(?)
+            WHERE r.active=1 AND p.active=1 AND p.owner_scope=?
+            AND (julianday(r.check_out_at) > julianday(?) OR (? AND EXISTS (
+                SELECT 1 FROM extension_live_holds h
+                WHERE h.reservation_id=r.id AND h.listing_id=r.listing_id AND h.night>=?
+            )))
             AND (? = 0 OR r.listing_id = ?)
             ORDER BY r.arrival_date, p.name, r.id
-        """, (owner, syncer.now().isoformat(), listing, listing))
+        """, (include_ended_holds, owner, now.isoformat(), include_ended_holds,
+              now.astimezone(TZ).date().isoformat(), listing, listing))
         state["total"] = len(rows)
         async with httpx.AsyncClient(base_url="https://api.openai.com", timeout=30,
                                      headers={"Authorization": f"Bearer {syncer.settings.extension_ai_api_key}"}) as client:

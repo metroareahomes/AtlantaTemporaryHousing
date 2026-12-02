@@ -1,3 +1,7 @@
+## 0.6.135
+
+- Release future calendar blocks owned by the automation when a confirmed shorter stay makes those holds obsolete.
+
 ## 0.6.134
 
 - Keep one calendar note per reservation and clear older automation notes when the note moves to another date. Preserve prior notes and continue managing the other hold nights.

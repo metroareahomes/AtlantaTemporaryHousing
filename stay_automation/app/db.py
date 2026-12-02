@@ -285,7 +285,7 @@ CREATE TABLE IF NOT EXISTS thermostats (
 # Columns added after the first release; applied to existing databases on start.
 MIGRATIONS = {
     "extension_rates": {"checkout_night": "TEXT", "checkout_cleanup": "INTEGER NOT NULL DEFAULT 0"},
-    "extension_live_holds": {"hold_label": "TEXT"},
+    "extension_live_holds": {"hold_label": "TEXT", "checkout_date": "TEXT"},
     "staff": {
         "owner_scope": "TEXT NOT NULL DEFAULT ''",
     },
