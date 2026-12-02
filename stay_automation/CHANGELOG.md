@@ -1,3 +1,7 @@
+## 0.6.133
+
+- Clear obsolete automation-owned calendar notes from nights booked by a confirmed extension while preserving the booking and any prior note.
+
 ## 0.6.132
 
 - Refresh existing turnover and extension calendar notes every 30 minutes without reblocking dates that staff opened. Restore missing holds at 1 a.m. Atlanta time if they are still needed.

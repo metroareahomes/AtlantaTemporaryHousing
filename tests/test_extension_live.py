@@ -439,3 +439,14 @@ def test_daytime_refresh_preserves_staff_unblocks_until_nightly_run(syncer):
 
     run(update_holds(manager, 101, [row], today, True, restore_holds=True))
     assert all(day["isAvailable"] == 0 and "Updated outlook" in day["note"] for day in days.values())
+
+    # Hostaway has booked the added nights, including a night now in the past.
+    for night in (today.isoformat(), open_with_note):
+        days[night].update(status="reserved", reservations=True)
+    row.update(arrival_date="2026-11-20", departure_date=without_note,
+               extension_status="unclear", hold_end=None)
+    run(update_holds(manager, 101, [row], date.fromisoformat(open_with_note), True, restore_holds=False))
+
+    for night in (today.isoformat(), open_with_note):
+        assert days[night] == {"status": "reserved", "reservations": True, "isAvailable": 0, "note": ""}
+    assert days[without_note]["isAvailable"] == 0

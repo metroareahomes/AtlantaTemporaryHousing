@@ -192,16 +192,22 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
         and row.get("extension_status") in ("considering", "requested", "confirmed")
         and not row.get("projected_turnover")
     }
+    booked_stays = {
+        row["id"]: (date.fromisoformat(row["arrival_date"]), date.fromisoformat(row["departure_date"]))
+        for row in rows if not row.get("error") and row.get("arrival_date")
+    }
+    first_review_night = min((today, *(arrival for arrival, _ in booked_stays.values())))
     owned = {
         date.fromisoformat(item["night"]): item for item in db.query(
             "SELECT * FROM extension_live_holds WHERE listing_id=? AND night>=?",
-            (listing, today.isoformat()),
+            (listing, first_review_night.isoformat()),
         )
     }
     if report is None:
         report = {"changes": 0, "candidates": 0, "skipped": 0}
     report["candidates"] += len(desired)
     changes = []
+    obsolete_booked_notes = set()
     for night in sorted(desired.keys() | owned.keys()):
         if not live_property(db, listing, owner) or not calendar_enabled_for(db, owner):
             return
@@ -210,7 +216,11 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
         target = desired.get(night)
         if not target and not old:
             continue
-        if not target and old["reservation_id"] not in releasable:
+        stay = booked_stays.get(old["reservation_id"]) if old else None
+        within_booked_stay = stay is not None and stay[0] <= night < stay[1]
+        if night < today and not within_booked_stay:
+            continue
+        if not target and not within_booked_stay and old["reservation_id"] not in releasable:
             previous = original.get(night)
             label = old["hold_label"]
             if not label and previous and previous[0] == old["reservation_id"]:
@@ -223,12 +233,18 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                 continue
         try:
             day, = await hostaway.pricing_calendar(listing, iso, iso)
-            if not unreserved(day):
-                report["skipped"] += bool(target)
-                continue
             note = day.get("note") or ""
             daily_marker = f"[Stay Automation hold {listing}/{iso}]"
             owned_note = old and owns_hold(day, old, daily_marker, listing)
+            if not unreserved(day):
+                if owned_note and within_booked_stay:
+                    obsolete_booked_notes.add(night)
+                    changes.append((night, {"note": old["original_note"]}))
+                else:
+                    report["skipped"] += bool(target)
+                continue
+            if within_booked_stay:
+                continue
             if owned_note and not blocked(day) and (
                 day.get("status") not in (None, "", "available", "open")
                 or day.get("isAvailable") not in (1, "1", True)
@@ -288,7 +304,7 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
             if payload.get("isAvailable") != 0:
                 iso = first.isoformat()
                 current, = await hostaway.pricing_calendar(listing, iso, iso)
-                if not unreserved(current) or not owns_hold(
+                if unreserved(current) == (first in obsolete_booked_notes) or not owns_hold(
                     current, owned[first], f"[Stay Automation hold {listing}/{iso}]", listing
                 ):
                     report["skipped"] += 1
@@ -314,10 +330,12 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
             except (HostawayError, HTTPError, ValueError) as exc:
                 log_failed_night(db, listing, iso, report, exc)
                 continue
-            if availability == 1:
+            if availability == 1 or night in obsolete_booked_notes:
                 db.execute("DELETE FROM extension_live_holds WHERE listing_id=? AND night=?", (listing, iso))
             report["changes"] += 1
             action = {0: "hold", 1: "release", None: "note refresh"}[availability]
+            if night in obsolete_booked_notes:
+                action = "obsolete note cleanup"
             db.log("extension.live_calendar", f"Verified {action} for listing {listing} on {iso}.")
 
 def log_failed_night(db, listing, iso, report, exc):
