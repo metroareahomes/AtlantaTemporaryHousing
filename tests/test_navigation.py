@@ -67,6 +67,8 @@ def test_navigation_separates_daily_work_from_setup_and_pricing(syncer, active, 
         ("https://atlantatemporaryhousing.com/", "Web direct"),
         ("staff-signin/owner", "Owner settings"),
         ("staff-signin/booking-guide", "Booking and extension guide"),
+        ("staff-signin/journey-log", "Guest Journey Log"),
+        ("ai-rework", "AI Rework"),
         ("https://hostaway-complaint-analyzer.onrender.com/", "Hostaway Complaint Analyzer"),
     ]
     assert [link["href"] for link in nav.links if link["nested"] and link["current"] == "page"] == (

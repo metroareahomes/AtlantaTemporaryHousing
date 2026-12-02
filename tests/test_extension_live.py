@@ -364,3 +364,125 @@ def test_30_night_override_preserves_friday_start_and_existing_fallback():
     assert turnover_override(friday - timedelta(days=30), friday, rules) == []
     del rules["turnover_30_plus"]
     assert turnover_override(friday - timedelta(days=30), friday, rules) == weekend
+
+
+@pytest.mark.parametrize(
+    ("mode", "offset", "stay", "restriction", "occupied", "prior_reply", "status", "outcome", "sends"),
+    [
+        ("off", 0, 2, None, False, False, "inquiry", None, False),
+        ("monitor", 0, 2, None, False, False, "inquiry", "short", False),
+        ("reply", 0, 2, None, False, False, "inquiry", "short", True),
+        ("reply", 1, 2, None, False, False, "inquiry", "short", True),
+        ("reply", 0, 3, None, False, False, "inquiry", "met", True),
+        ("reply", 0, 2, "blocked", False, False, "inquiry", "other_block", False),
+        ("reply", 0, 2, "closedOnDeparture", False, False, "inquiry", "other_block", False),
+        ("reply", 0, 2, "missing", False, False, "inquiry", "review", False),
+        ("reply", 0, 2, None, True, False, "inquiry", "possible_overlap", False),
+        ("reply", 0, 2, None, False, True, "inquiry", "short", False),
+        ("reply", 0, 2, None, False, False, "pending", None, False),
+        ("reply", 0, 2, "changed", False, False, "inquiry", "short", False),
+    ],
+)
+def test_inquiry_calendar_minimum(syncer, monkeypatch, mode, offset, stay, restriction,
+                                   occupied, prior_reply, status, outcome, sends):
+    from app import extension_inquiry
+    from app.hostaway import HostawayError
+
+    monkeypatch.delenv("ALL_PROXY", raising=False)
+    monkeypatch.delenv("all_proxy", raising=False)
+    now = datetime(2026, 12, 2, 17, tzinfo=timezone.utc)
+    syncer.now = lambda: now
+    syncer.settings = SimpleNamespace(extension_ai_api_key="test", hostaway_account_id="22")
+    syncer.db.execute("INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES(101,'Home','Mike')")
+    syncer.db.set_settings({"extension_live_properties_mike": "[101]",
+                            "extension_inquiry_minimum_mode_mike": mode})
+    arrival = date(2026, 12, 15) + timedelta(days=offset)
+    departure = arrival + timedelta(days=stay)
+    minimum = 3 if offset == 0 else 5
+    raw = {"id": 23, "listingMapId": 101, "accountId": 22, "status": status, "channelId": 2001,
+           "insertedOn": now.isoformat(), "arrivalDate": arrival.isoformat(), "departureDate": departure.isoformat()}
+    if occupied:
+        syncer.db.execute(
+            "INSERT INTO reservations(id,listing_id,arrival_date,departure_date,check_in_at,check_out_at,active,status,updated_at) "
+            "VALUES(17,101,'2026-12-01','2026-12-31','2026-12-01T20:00:00+00:00','2026-12-31T15:00:00+00:00',1,'new',?)",
+            (now.isoformat(),),
+        )
+
+    verified_stays = []
+    sent = []
+    reads = []
+
+    async def reservation(rid):
+        assert rid == 23
+        reads.append(rid)
+        if restriction == "changed" and len(reads) > 1:
+            return dict(raw, status="new")
+        return raw
+
+    async def calendar(listing, start, end):
+        assert listing == 101
+        assert start == arrival
+        verified_stays.append((start, end))
+        if restriction == "missing":
+            raise HostawayError("Calendar data missing")
+        days = [
+            {"date": (start + timedelta(days=day)).isoformat(), "minimumStay": minimum if day == 0 else 1,
+             "status": "available", "isAvailable": 1, "maximumStay": 60}
+            for day in range((end - start).days + 1)
+        ]
+        if len(days) > 1 and restriction == "blocked":
+            days[-2].update(status="blocked", isAvailable=0)
+        elif len(days) > 1 and restriction == "closedOnDeparture":
+            days[-1][restriction] = 1
+        return days
+
+    async def review(_syncer, _client, guest):
+        guest["booked_turnover"] = []
+        guest["inquiry_message"] = "Could you confirm your checkout plans?"
+
+    async def messages(rid):
+        return [dict(id=1, reservationId=rid, accountId=22, isIncoming=not prior_reply,
+                     insertedOn=now.isoformat(), body="What’s the minimum stay?")]
+
+    async def resolve(rid, listing):
+        assert (rid, listing) == (23, 101)
+        return 45
+
+    async def send(thread, body, *, communication_type="channel"):
+        sent.append((thread, body, communication_type))
+
+    monkeypatch.setattr(extension_inquiry, "review_reservation", review)
+    syncer.hostaway = SimpleNamespace(
+        reservation=reservation, inquiry_calendar=calendar, guest_messages=messages,
+        extension_conversation=resolve, send_extension_message=send,
+    )
+    for _ in range(2):
+        extension_inquiry.queue_inquiry(syncer, raw, 23)
+        run(extension_inquiry.run_inquiries(syncer))
+
+    assert bool(sent) == sends
+    if sends:
+        assert len(sent) == 1
+        thread, message, mode = sent[0]
+        assert (thread, mode) == (45, "channel")
+        assert f"{minimum}-night minimum" in message
+        if stay < minimum:
+            assert f"{arrival + timedelta(days=minimum):%B %d, %Y}" in message
+    if outcome:
+        assert syncer.db.one("SELECT 1 FROM events WHERE kind=?", (f"extension.inquiry_minimum_{outcome}",))
+    else:
+        assert not verified_stays
+
+
+def test_inquiry_minimum_setting_is_opt_in_and_separate_for_each_owner(syncer):
+    from fastapi.testclient import TestClient
+    from app.web import create_app
+
+    client = TestClient(create_app(syncer))
+    assert 'Inquiry minimum-stay check' in client.get("/extension-preview?owner=Mike").text
+    assert client.post("/extension-live-settings?owner=Mike",
+                       data={"inquiry_minimum_mode": "unknown"}, follow_redirects=False).status_code == 422
+    assert client.post("/extension-live-settings?owner=Mike",
+                       data={"inquiry_minimum_mode": "monitor"}, follow_redirects=False).status_code == 303
+    assert syncer.db.get_setting("extension_inquiry_minimum_mode_mike") == "monitor"
+    assert syncer.db.get_setting("extension_inquiry_minimum_mode") is None

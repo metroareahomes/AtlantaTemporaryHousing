@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import re
+from datetime import date, timedelta
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
@@ -177,14 +178,24 @@ class HostawayClient:
 
     async def pricing_calendar(self, listing_id: int, start: str, end: str) -> list[dict[str, Any]]:
         """GET nightly calendar prices, never base prices."""
-        from datetime import date, timedelta
         first, last = date.fromisoformat(start), date.fromisoformat(end)
         if type(listing_id) is not int or listing_id <= 0 or not 0 <= (last-first).days <= 4:
             raise HostawayError("Pricing calendar read range invalid")
+        return await self._calendar_days(listing_id, first, last)
+
+    async def inquiry_calendar(self, listing_id: int, first: date, last: date) -> list[dict[str, Any]]:
+        """Read the date restrictions and vacancy for a candidate inquiry stay."""
+        if type(listing_id) is not int or listing_id <= 0 or not 0 <= (last-first).days <= 365:
+            raise HostawayError("Inquiry calendar read range invalid")
+        return await self._calendar_days(listing_id, first, last)
+
+    async def _calendar_days(self, listing_id: int, first: date, last: date) -> list[dict[str, Any]]:
         body = await self._request("GET", f"/listings/{listing_id}/calendar",
-                                   params={"startDate": start, "endDate": end, "includeResources": 1})
+                                   params={"startDate": first.isoformat(), "endDate": last.isoformat(),
+                                           "includeResources": 1})
         raw = body.get("result")
-        if not isinstance(raw, list) or len(raw) > 5:
+        count = (last - first).days + 1
+        if not isinstance(raw, list) or len(raw) != count:
             raise HostawayError("Unexpected pricing calendar response")
         allowed = ('id', 'date', 'price', 'status', 'isAvailable', 'isProcessed', 'minimumStay', 'maximumStay',
                    'closedOnArrival', 'closedOnDeparture', 'countPendingUnits', 'countReservedUnits',

@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from .extension_inquiry import MINIMUM_MODES, minimum_mode
 from .extension_live import HOLD_FIELDS, calendar_enabled_for, displayed_turnover_nights, hold_settings, live_property, owner_setting, run_extension_live, selected_properties
 from .extension_preview import interpret_inquiry_reply, local_scenario_time, scan_extensions, simulate_inquiry
 from .extension_pricing import OWNERS as EXTENSION_OWNERS, SETTINGS_KEY as EXTENSION_SETTINGS_KEY
@@ -1075,7 +1076,17 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
         return RedirectResponse(f"extension-preview?owner={owner}#live-calendar", status_code=303, background=background_tasks)
 
     def extension_live_controls(owner):
+        minimum_events = db.query(
+            "SELECT kind, COUNT(*) AS total FROM events WHERE id IN ("
+            "SELECT MAX(id) FROM events WHERE at>=? AND message LIKE ? "
+            "AND kind GLOB 'extension.inquiry_minimum_*' GROUP BY reservation_id) GROUP BY kind",
+            ((syncer.now().astimezone(timezone.utc) - timedelta(days=30)).isoformat(), f"Inquiry %: {owner} listing %"),
+        )
         return {
+            "minimum_mode": minimum_mode(db, owner),
+            "minimum_modes": MINIMUM_MODES,
+            "minimum_counts": {row["kind"].removeprefix("extension.inquiry_minimum_"): row["total"]
+                               for row in minimum_events},
             "calendar_refresh": refreshes[owner],
             "extension_owner": owner,
             "live_calendar": calendar_enabled_for(db, owner),
@@ -1120,7 +1131,11 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
         validate_owner(owner)
         form = await request.form()
         rules = submitted_hold_rules(owner, form)
+        inquiry_minimum_mode = form.get("inquiry_minimum_mode", minimum_mode(db, owner))
+        if inquiry_minimum_mode not in MINIMUM_MODES:
+            raise HTTPException(422, "Select a minimum-stay mode.")
         db.set_settings({
+            owner_setting("extension_inquiry_minimum_mode", owner): inquiry_minimum_mode,
             owner_setting("extension_hold_rules", owner): json.dumps(rules),
             owner_setting("extension_live_calendar", owner): "1" if calendar_enabled else "0",
             owner_setting("extension_live_properties", owner): json.dumps(sorted({

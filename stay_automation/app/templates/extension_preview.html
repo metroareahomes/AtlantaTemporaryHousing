@@ -45,8 +45,28 @@ Apply extension and turnover holds to {{ extension_owner }}’s calendars</label
 <p>No active properties are tagged {{ extension_owner }}.</p>
 {% endfor %}
 </fieldset>
+<p><label>Inquiry minimum-stay check
+<select name="inquiry_minimum_mode">
+{% for value, label in minimum_modes.items() %}
+<option value="{{ value }}" {% if value == minimum_mode %}selected{% endif %}>{{ label }}</option>
+{% endfor %}
+</select></label></p>
+<p>This applies to the selected homes above. Log only checks live dates without adding a guest reply.
+Reply mode can answer a new, unanswered inquiry when the calendar confirms the minimum and dates.
+When a guest is checked in, the existing checkout-confirmation workflow still takes priority.</p>
 <button>Save live extension settings</button>
 </form>
+{% if minimum_mode != 'off' or minimum_counts %}
+<h3>Inquiry minimum-stay checks in the last 30 days</h3>
+<dl>
+<dt>Requested dates met the minimum</dt><dd>{{ minimum_counts.get('met', 0) }}</dd>
+<dt>Too short, with a minimum-length stay available on the calendar</dt><dd>{{ minimum_counts.get('short', 0) }}</dd>
+<dt>Too short, with a checked-in guest</dt><dd>{{ minimum_counts.get('possible_overlap', 0) }}</dd>
+<dt>Too short, with another calendar restriction</dt><dd>{{ minimum_counts.get('other_block', 0) }}</dd>
+<dt>Calendar check needed staff review</dt><dd>{{ minimum_counts.get('review', 0) }}</dd>
+</dl>
+<p>Counts cover eligible inquiries checked since this feature was enabled. They exclude historical inquiries the worker did not receive.</p>
+{% endif %}
 {% if calendar_refresh.running %}
 <p role="status">Calendar review requested. <a href="extension-preview?owner={{ extension_owner }}#live-calendar">Refresh status</a></p>
 {% else %}
