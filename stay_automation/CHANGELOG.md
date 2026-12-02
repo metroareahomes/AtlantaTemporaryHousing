@@ -1,3 +1,7 @@
+## 0.6.134
+
+- Keep one calendar note per reservation and clear older automation notes when the note moves to another date. Preserve prior notes and continue managing the other hold nights.
+
 ## 0.6.133
 
 - Clear obsolete automation-owned calendar notes from nights booked by a confirmed extension while preserving the booking and any prior note.

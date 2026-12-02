@@ -337,8 +337,14 @@ def test_lower_turnover_limit_releases_legacy_holds_but_preserves_extension(sync
 
     async def write(listing, intervals):
         change, = intervals
-        assert change["startDate"] == change["endDate"]
-        days[change["startDate"]].update(status="available", isAvailable=1, note=change["note"])
+        first = date.fromisoformat(change["startDate"])
+        last = date.fromisoformat(change["endDate"])
+        for offset in range((last - first).days + 1):
+            day = days[(first + timedelta(days=offset)).isoformat()]
+            day["note"] = change["note"]
+            if "isAvailable" in change:
+                day["isAvailable"] = change["isAvailable"]
+                day["status"] = "available" if day["isAvailable"] else "blocked"
 
     manager = SimpleNamespace(db=syncer.db, hostaway=SimpleNamespace(
         pricing_calendar=read, apply_calendar_intervals=write,
@@ -434,19 +440,30 @@ def test_daytime_refresh_preserves_staff_unblocks_until_nightly_run(syncer):
     assert days[today.isoformat()]["isAvailable"] == 0
     assert "Updated outlook" in days[today.isoformat()]["note"]
     assert days[open_with_note]["isAvailable"] == 1
-    assert "Updated outlook" in days[open_with_note]["note"]
+    assert days[open_with_note]["note"] == ""
     assert days[without_note] == {"status": "available", "isAvailable": 1, "note": ""}
 
     run(update_holds(manager, 101, [row], today, True, restore_holds=True))
-    assert all(day["isAvailable"] == 0 and "Updated outlook" in day["note"] for day in days.values())
+    assert all(day["isAvailable"] == 0 for day in days.values())
+    assert [night for night, day in days.items() if "Updated outlook" in day["note"]] == [today.isoformat()]
+
+    historical = "2026-11-18"
+    marker = "[Stay Automation hold 101/stay-17]"
+    days[historical] = {"status": "available", "isAvailable": 1, "note": marker}
+    syncer.db.execute(
+        "INSERT INTO extension_live_holds (listing_id, night, reservation_id, marker, original_note) "
+        "VALUES (101, ?, 17, ?, 'Staff note')", (historical, marker),
+    )
 
     # Hostaway has booked the added nights, including a night now in the past.
     for night in (today.isoformat(), open_with_note):
         days[night].update(status="reserved", reservations=True)
     row.update(arrival_date="2026-11-20", departure_date=without_note,
-               extension_status="unclear", hold_end=None)
+               extension_status="requested", hold_end=date(2026, 12, 4))
     run(update_holds(manager, 101, [row], date.fromisoformat(open_with_note), True, restore_holds=False))
 
     for night in (today.isoformat(), open_with_note):
         assert days[night] == {"status": "reserved", "reservations": True, "isAvailable": 0, "note": ""}
     assert days[without_note]["isAvailable"] == 0
+    assert days[historical] == {"status": "available", "isAvailable": 1, "note": "Staff note"}
+    assert [night for night, day in days.items() if "Updated outlook" in day["note"]] == [without_note]
