@@ -1,9 +1,11 @@
 """Pause shared monthly discounts during originally short stays."""
 
 import json
+import re
 from datetime import date, datetime, timedelta
 
 from .alerts import OWNERS, owner_tag
+from .hostaway import HostawayError
 from .reservations import normalize
 
 LISTING_ID = 232764
@@ -134,8 +136,16 @@ async def reconcile_monthly_discount(syncer):
             await reconcile_listing(syncer, listing_id, active.get(listing_id, []),
                                     managed.get(listing_id, ""), repair=listing_id in repair_pending)
         except Exception as exc:
+            reason = type(exc).__name__
+            if isinstance(exc, HostawayError):
+                http = re.match(r"^(GET|PUT|POST) (/[^\s:]+): HTTP (\d{3})\b", str(exc))
+                if http:
+                    method, endpoint, status = http.groups()
+                    reason = f"{method} {endpoint} returned HTTP {status}"
+                elif str(exc) == "Could not verify the listing's monthly discount":
+                    reason = "Hostaway did not return a verifiable monthly discount"
             db.log("pricing.monthly_discount_failed",
-                   f"Listing {listing_id}: monthly discount could not reconcile ({type(exc).__name__}).",
+                   f"Listing {listing_id}: monthly discount could not reconcile ({reason}).",
                    level="error")
             if not portfolio:
                 raise
