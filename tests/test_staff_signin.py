@@ -12,6 +12,8 @@ def test_staff_signin_rejects_untrusted_peer_and_unlisted_accounts(syncer):
     assert TestClient(create_app(syncer)).get("/staff-signin/owner", headers=headers).status_code == 403
     ingress = SimpleNamespace(client=SimpleNamespace(host="172.30.32.2"), headers=headers)
     assert staff_username(ingress) == "mike@atlantahomeinvesting.com"
+    ingress.headers["x-remote-user-name"] = "Mike"
+    assert staff_username(ingress) == "mike@atlantahomeinvesting.com"
     ingress.headers["x-remote-user-name"] = "other@example.com"
     assert staff_username(ingress) is None
     assert syncer.db.get_setting("staff_signin_private_key") is None

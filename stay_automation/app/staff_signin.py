@@ -16,6 +16,8 @@ def staff_username(request):
     if not request.client or request.client.host != "172.30.32.2":
         return None
     username = request.headers.get("x-remote-user-name", "").casefold()
+    if username == "mike":
+        username = "mike@atlantahomeinvesting.com"
     if username in STAFF and request.headers.get("x-remote-user-id"):
         return username
     return None
