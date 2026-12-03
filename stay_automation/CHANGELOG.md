@@ -1,3 +1,7 @@
+## 0.6.138
+
+- Recognize Mike’s Home Assistant username in Owner settings.
+
 ## 0.6.137
 
 - Supply the confirmed checkout date when reviewing checkout changes.
