@@ -1253,15 +1253,16 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
             config = validate_extension_rules(form)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
-        rules = extension_rules(db)
-        previous = rules[owner]
-        if config["enabled"]:
-            if not previous["enabled"]:
-                config["enabled_at"] = syncer.now().isoformat()
-            elif previous.get("enabled_at"):
-                config["enabled_at"] = previous["enabled_at"]
-        rules[owner] = config
-        db.set_setting(EXTENSION_SETTINGS_KEY, json.dumps({"owners": rules}))
+        async with syncer.extension_pricing.rates_lock:
+            rules = extension_rules(db)
+            previous = rules[owner]
+            if config["enabled"]:
+                if not previous["enabled"]:
+                    config["enabled_at"] = syncer.now().isoformat()
+                elif previous.get("enabled_at"):
+                    config["enabled_at"] = previous["enabled_at"]
+            rules[owner] = config
+            db.set_setting(EXTENSION_SETTINGS_KEY, json.dumps({"owners": rules}))
         return _done(f"extension-pricing?owner={owner}", "Pricing rules saved")
 
     @app.get("/setup", response_class=HTMLResponse)

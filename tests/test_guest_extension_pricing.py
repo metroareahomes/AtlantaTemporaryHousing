@@ -711,3 +711,36 @@ def test_night_seven_uses_fresh_average_after_pricelabs():
     assert calendar[nights[-1]]["price"] == 132
     assert calendar[nights[0]]["price"] == 150
     assert finance_calls == [1000, 1200]
+
+
+def test_disabling_owner_clears_owned_markup_and_preserves_newer_rates():
+    from app.db import DB
+    from app.extension_pricing import ExtensionPricing
+    from types import SimpleNamespace
+
+    departure = "2030-06-12"
+    next_night = "2030-06-13"
+    rates = {(100, departure): 220, (100, next_night): 209, (200, departure): 220}
+
+    class Hostaway:
+        async def pricing_calendar(self, listing, first, last):
+            return [{"date": first, "price": rates[listing, first], "status": "blocked"}]
+
+        async def apply_calendar_intervals(self, listing, intervals):
+            for item in intervals:
+                rates[listing, item["startDate"]] = item["price"]
+
+    db = DB(":memory:")
+    for (listing, night) in rates:
+        db.execute(
+            "INSERT INTO extension_rates(listing_id,night,rate,base_rate,reservation_id,checkout_night,owner) "
+            "VALUES(?,?,'220','200',9,?,?)",
+            (listing, night, departure, "Mike" if listing == 100 else "Kurt"),
+        )
+    service = ExtensionPricing(SimpleNamespace(db=db, hostaway=Hostaway()))
+    rules = {"Mike": {"enabled": False}, "Kurt": {"enabled": True}}
+    run(service.release_disabled_pricing(rules, "2030-06-11"))
+    run(service.release_disabled_pricing(rules, "2030-06-11"))
+
+    assert rates == {(100, departure): 200, (100, next_night): 209, (200, departure): 220}
+    assert db.query("SELECT listing_id FROM extension_rates WHERE tracking=1") == [{"listing_id": 200}]

@@ -502,14 +502,44 @@ class ExtensionPricing:
                             level="warning", reservation_id=reservation)
         return pending
 
-    async def release_checkout(self, listing, reservation, departure, hold):
+    async def release_disabled_pricing(self, rules, today):
+        for owner, config in rules.items():
+            if config["enabled"]:
+                continue
+            groups = self.db.query(
+                "SELECT DISTINCT listing_id,reservation_id,checkout_night FROM extension_rates "
+                "WHERE owner=? AND (tracking=1 OR checkout_cleanup=1)",
+                (owner,),
+            )
+            for group in groups:
+                listing, reservation, departure = (
+                    group[key] for key in ("listing_id", "reservation_id", "checkout_night")
+                )
+                hold = self.db.one(
+                    "SELECT * FROM extension_checkout_holds WHERE listing_id=? AND reservation_id IS ? AND night=?",
+                    (listing, reservation, departure),
+                )
+                try:
+                    await self.release_checkout(listing, reservation, departure, hold, earliest=today, owner=owner)
+                except Exception:
+                    self.db.log("pricing.extension_failed",
+                                f"Could not finish disabled extension pricing cleanup for listing {listing}; will retry.",
+                                level="warning", reservation_id=reservation)
+
+    async def release_checkout(self, listing, reservation, departure, hold, *, earliest=None, owner=None):
         hostaway = self.s.hostaway
+        rate_scope = "listing_id=? AND reservation_id IS ? AND checkout_night IS ?"
+        rate_params = (listing, reservation, departure)
+        if owner is not None:
+            rate_scope += " AND owner=? AND (tracking=1 OR checkout_cleanup=1)"
+            rate_params += (owner,)
         rates = {row["night"]: row for row in self.db.query(
-            "SELECT * FROM extension_rates WHERE listing_id=? AND reservation_id=? AND checkout_night=?",
-            (listing, reservation, departure),
+            f"SELECT * FROM extension_rates WHERE {rate_scope}", rate_params,
         )}
         marker = f"[Extension pricing checkout hold {reservation}]"
         for night in sorted(rates.keys() | ({departure} if hold else set())):
+            if earliest is not None and night < earliest:
+                continue
             day, = await hostaway.pricing_calendar(listing, night, night)
             changes = {}
             row = rates.get(night)
@@ -529,13 +559,12 @@ class ExtensionPricing:
                         vacancy_issue(verified) is not None or (verified.get("note") or "") != changes["note"]
                     )):
                 raise ValueError("Hostaway did not verify the checkout cleanup")
-        self.db.execute("UPDATE extension_rates SET tracking=0,checkout_cleanup=0 WHERE listing_id=? AND reservation_id=? "
-                        "AND checkout_night=?", (listing, reservation, departure))
+        self.db.execute(f"UPDATE extension_rates SET tracking=0,checkout_cleanup=0 WHERE {rate_scope}", rate_params)
         if hold:
             self.db.execute("DELETE FROM extension_checkout_holds WHERE listing_id=? AND night=?",
                             (listing, departure))
         self.db.log("pricing.extension_checkout_release",
-                    f"Finished extension pricing cleanup for listing {listing} at checkout.",
+                    f"Finished extension pricing cleanup for listing {listing}.",
                     reservation_id=reservation)
 
     def stop_tracking(self, row):
@@ -822,6 +851,7 @@ class ExtensionPricing:
         today, clock = local.date(), local.strftime("%H:%M")
         stopped = await self.review_changed_checkouts(local, rules)
         async with self.s.extension_calendar_lock:
+            await self.release_disabled_pricing(rules, today.isoformat())
             stopped |= await self.expire_at_checkout(local)
             await self.backfill_checkout_holds(local, rules)
         if not any(rule["enabled"] for rule in rules.values()):
