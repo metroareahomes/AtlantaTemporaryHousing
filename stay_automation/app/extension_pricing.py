@@ -158,6 +158,13 @@ def eligible(day, markup):
         return False
 
 
+def queue_extension_message(db, message_id, reservation_id):
+    db.execute(
+        "INSERT OR IGNORE INTO extension_messages(id,reservation_id) VALUES (?,?)",
+        (message_id, reservation_id),
+    )
+
+
 class ExtensionPricing:
     def __init__(self, syncer):
         self.s = syncer
@@ -199,10 +206,7 @@ class ExtensionPricing:
         except (ValueError, TypeError, KeyError):
             return True
         if message_id > 0 and reservation_id > 0:
-            self.db.execute(
-                "INSERT OR IGNORE INTO extension_messages(id,reservation_id) VALUES (?,?)",
-                (message_id, reservation_id),
-            )
+            queue_extension_message(self.db, message_id, reservation_id)
         return True
 
     async def booked_stay_average(self, reservation_id, nights, reservation):
@@ -343,6 +347,12 @@ class ExtensionPricing:
         if record and record["reservation_id"] != reservation:
             return
         if record and note == marker and blocked(day):
+            return
+        # The calendar automation owns this checkout hold, including any staff override.
+        if self.db.one(
+            "SELECT 1 FROM extension_live_holds WHERE listing_id=? AND night=? AND reservation_id=?",
+            (listing, night, reservation),
+        ):
             return
         if vacancy_issue(day) is not None or (record and note != record["original_note"]):
             return
