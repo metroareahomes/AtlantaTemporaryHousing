@@ -40,12 +40,11 @@
             <a href="staff-signin/journey-log">Guest Journey Log</a>
           </div>
         </details>
-        <details class="menu {{ 'on' if active in ['staff', 'events', 'ai-rework', 'navigation-help'] }}">
+        <details class="menu {{ 'on' if active in ['staff', 'events', 'ai-rework'] }}">
           <summary>Tools</summary>
           <div class="menu-panel">
             <a href="staff{{ owner_query }}" {{ 'aria-current=page' if active == 'staff' }}>Staff &amp; visitor codes</a>
             <a href="events" {{ 'aria-current=page' if active == 'events' }}>Activity log</a>
-            <a href="navigation-help{{ owner_query }}" {{ 'aria-current=page' if active == 'navigation-help' }}>Ask Stay Automation</a>
             <div class="menu-label">Guest messaging</div>
             <a href="ai-rework" {{ 'aria-current=page' if active == 'ai-rework' }}>Guest questions &amp; AI rules</a>
             <a href="https://hostaway-complaint-analyzer.onrender.com/" target="_blank" rel="noopener noreferrer">Complaint Analyzer</a>
@@ -62,6 +61,7 @@
           </div>
         </details>
       </nav>
+      <a class="header-help" href="navigation-help{{ owner_query }}" {{ 'aria-current=page' if active == 'navigation-help' }}>Ask Stay Automation</a>
     </div>
     <div class="meta" id="syncmeta">
       <span class="{{ 'stale' if sync_stale|default(false) else '' }}" title="{{ last_sync or 'never' }}">

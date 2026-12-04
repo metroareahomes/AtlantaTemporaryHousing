@@ -1,3 +1,7 @@
+## 0.6.143
+
+- Put Ask Stay Automation in the persistent Stays header for one-tap access on every page.
+
 ## 0.6.142
 
 - Reorganize the Stays menu around Today, Properties, Bookings, Tools, and Settings. Keep existing page URLs.

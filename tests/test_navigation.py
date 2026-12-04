@@ -45,7 +45,6 @@ class Navigation(HTMLParser):
     ("/setup?section=locks", "setup?section=locks"), ("/events", "events"),
     ("/extension-preview?owner=Mike", "extension-preview?owner=Mike"),
     ("/turnover-rules?owner=Kurt", "turnover-rules?owner=Kurt"),
-    ("/navigation-help", "navigation-help"),
 ])
 def test_navigation_groups_work_and_marks_the_current_page(syncer, path, href):
     html = TestClient(create_app(syncer)).get(path).text
@@ -56,6 +55,8 @@ def test_navigation_groups_work_and_marks_the_current_page(syncer, path, href):
     labels = [link["text"] for link in nav.links]
     assert labels.count("Who’s extending?") == labels.count("Turnover rules") == 1
     assert labels.count("Owner & Stripe settings") == 1
+    assert "Ask Stay Automation" not in labels
+    assert 'class="header-help"' in html
     assert "Guest Journey Log" in labels
     for menu in ("Bookings", "Tools", "Settings"):
         assert f"<summary>{menu}</summary>" in html
@@ -78,10 +79,11 @@ def test_navigation_groups_work_and_marks_the_current_page(syncer, path, href):
 def test_navigation_questions_show_the_best_answer_with_owner_scope(syncer, question, answer, href):
     client = TestClient(create_app(syncer))
     today = client.get("/?owner=Mike")
-    assert 'href="navigation-help?owner=Mike">Ask Stay Automation</a>' in today.text
+    assert 'class="header-help" href="navigation-help?owner=Mike"' in today.text
     response = client.post("/navigation-help?owner=Mike", data={"question": question})
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+    assert 'class="header-help" href="navigation-help?owner=Mike" aria-current=page' in response.text
     first = response.text.split('class="help-result"', 1)[1].split("</article>", 1)[0]
     assert answer in first
     assert f'href="{href}"' in first
