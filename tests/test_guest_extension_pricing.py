@@ -468,8 +468,19 @@ def test_integrated_extension_pricing_releases_owned_hold_and_markup_at_checkout
         )
     calendar[departure]["price"] = 220
     calendar[next_night]["price"] = 209  # A newer PriceLabs rate.
+    db.execute("INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES (100,'Test home','Kurt')")
+    db.set_setting("extension_live_calendar", "1")
+    run(service.hold_checkout(100, 9, departure, cutoff, owner="Kurt"))
+    assert calendar[departure]["isAvailable"] == 1
+    assert not db.query("SELECT * FROM extension_checkout_holds")
+    db.set_setting("extension_live_calendar", "0")
     run(service.backfill_checkout_holds(now, {"Kurt": {"enabled": True}}))
     assert calendar[departure]["isAvailable"] == 0
+    held_day = calendar[departure].copy()
+    calendar[departure].update(isAvailable=1, status="available", note="")
+    run(service.hold_checkout(100, 9, departure, cutoff, owner="Kurt"))
+    assert calendar[departure]["isAvailable"] == 1
+    calendar[departure].update(held_day)
     assert run(service.expire_at_checkout(now)) == set()
     assert calendar[departure]["price"] == 220
     assert run(service.expire_at_checkout(cutoff)) == {(100, 9)}

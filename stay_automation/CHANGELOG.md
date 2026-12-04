@@ -1,3 +1,8 @@
+## 0.6.141
+
+- Create or restore turnover blocks only during the 1 a.m. Eastern calendar run. Daytime reviews can update existing notes and clear obsolete holds.
+- Keep extension pricing from creating a competing checkout hold on turnover-managed listings or reblocking a pricing hold reopened by staff.
+
 ## 0.6.140
 
 - When an owner disables extension pricing, retire tracked rates and roll back matching future automation prices to their saved base rates. Preserve newer calendar prices.
