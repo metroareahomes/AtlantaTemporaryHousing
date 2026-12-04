@@ -467,12 +467,18 @@ def test_daytime_refresh_preserves_staff_unblocks_until_nightly_run(syncer):
     # Hostaway has booked the added nights, including a night now in the past.
     for night in (today.isoformat(), open_with_note):
         days[night].update(status="reserved", reservations=True)
+    days[without_note].update(status="available", isAvailable=1, note="")
+    syncer.db.execute("DELETE FROM extension_live_holds WHERE listing_id=101 AND night=?", (without_note,))
     row.update(arrival_date="2026-11-20", departure_date=without_note,
                extension_status="requested", hold_end=date(2026, 12, 4))
     run(update_holds(manager, 101, [row], date.fromisoformat(open_with_note), True, restore_holds=False))
 
     for night in (today.isoformat(), open_with_note):
         assert days[night] == {"status": "reserved", "reservations": True, "isAvailable": 0, "note": ""}
+    assert days[without_note] == {"status": "available", "isAvailable": 1, "note": ""}
+    run(update_holds(manager, 101, [row], date.fromisoformat(open_with_note), True, restore_holds=False))
+    assert days[without_note] == {"status": "available", "isAvailable": 1, "note": ""}
+    run(update_holds(manager, 101, [row], date.fromisoformat(open_with_note), True, restore_holds=True))
     assert days[without_note]["isAvailable"] == 0
     assert days[historical] == {"status": "available", "isAvailable": 1, "note": "Staff note"}
     assert [night for night, day in days.items() if "Updated outlook" in day["note"]] == [without_note]

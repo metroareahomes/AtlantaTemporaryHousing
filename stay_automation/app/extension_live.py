@@ -296,7 +296,7 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                 if note_dates[rid] == night:
                     marker = f"[Stay Automation hold {listing}/stay-{rid}]" if notes_enabled else daily_marker
                 checkout_hold = label == "Guest extension hold" and (rid, iso) in dated_extension_checkouts
-                if old and not owned_note and not restore_holds:
+                if not restore_holds and (not owned_note or (marker and not old["marker"])):
                     report["skipped"] += 1
                     continue
                 if not owned_note and ((note and not checkout_hold)
@@ -325,7 +325,7 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                     checkout = old["checkout_date"]
                 hold_records[night] = (rid, marker, original_note, label, checkout)
                 payload = {"note": text}
-                if restore_holds or not owned_note:
+                if restore_holds:
                     payload["isAvailable"] = 0
             else:
                 if not owned_note:

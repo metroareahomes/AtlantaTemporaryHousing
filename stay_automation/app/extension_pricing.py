@@ -296,7 +296,7 @@ class ExtensionPricing:
                 return
             if use_stay_average or percent > 0:
                 async with self.s.extension_calendar_lock:
-                    await self.hold_checkout(listing_id, reservation_id, checkout, checkout_at)
+                    await self.hold_checkout(listing_id, reservation_id, checkout, checkout_at, owner=owner)
         final = first + timedelta(days=MAX_EXTENSION_NIGHTS - 1)
         markup = use_stay_average or percent > 0
         while first <= final:
@@ -336,25 +336,26 @@ class ExtensionPricing:
                 )
             first = last + timedelta(days=1)
 
-    async def hold_checkout(self, listing, reservation, night, checkout_at):
+    async def hold_checkout(self, listing, reservation, night, checkout_at, *, owner):
+        from .extension_live import calendar_enabled_for, live_property
+
+        # Turnover manages availability for these listings, including the nightly
+        # restoration window. Pricing can still calculate and apply rates.
+        if calendar_enabled_for(self.db, owner) and live_property(self.db, listing, owner):
+            return
+        # An existing record also protects a pricing-only hold that staff reopened.
+        if self.db.one("SELECT 1 FROM extension_checkout_holds WHERE listing_id=? AND night=?", (listing, night)):
+            return
         hostaway = self.s.hostaway
         day, = await hostaway.pricing_calendar(listing, night, night)
         marker = f"[Extension pricing checkout hold {reservation}]"
-        record = self.db.one(
-            "SELECT * FROM extension_checkout_holds WHERE listing_id=? AND night=?", (listing, night)
-        )
         note = day.get("note") or ""
-        if record and record["reservation_id"] != reservation:
-            return
-        if record and note == marker and blocked(day):
-            return
-        # The calendar automation owns this checkout hold, including any staff override.
         if self.db.one(
             "SELECT 1 FROM extension_live_holds WHERE listing_id=? AND night=? AND reservation_id=?",
             (listing, night, reservation),
         ):
             return
-        if vacancy_issue(day) is not None or (record and note != record["original_note"]):
+        if vacancy_issue(day) is not None:
             return
         self.db.execute(
             "INSERT OR IGNORE INTO extension_checkout_holds VALUES(?,?,?,?,?)",
@@ -396,7 +397,7 @@ class ExtensionPricing:
                 hour = _hour(reservation.get("checkOutTime"), self.s.settings.default_checkout_hour)
                 checkout_at = datetime.combine(date.fromisoformat(night), time(hour), TZ)
                 if self.s.now() < checkout_at:
-                    await self.hold_checkout(listing_id, reservation_id, night, checkout_at)
+                    await self.hold_checkout(listing_id, reservation_id, night, checkout_at, owner=group["owner"])
             except Exception:
                 complete = False
                 self.db.log("pricing.extension_failed",
