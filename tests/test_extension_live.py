@@ -402,6 +402,7 @@ def test_daytime_refresh_preserves_staff_unblocks_until_nightly_run(syncer):
         "INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES(101,'Kurt home','Kurt')"
     )
     syncer.db.set_setting("extension_live_calendar", "1")
+    syncer.db.set_setting("extension_pricing", '{"owners": {"Kurt": {"enabled": true}}}')
     today = date(2026, 12, 1)
     open_with_note = "2026-12-02"
     without_note = "2026-12-03"
@@ -429,9 +430,16 @@ def test_daytime_refresh_preserves_staff_unblocks_until_nightly_run(syncer):
         pricing_calendar=read, apply_calendar_intervals=write,
     ))
     row = {"id": 17, "departure_date": today.isoformat(), "booked_turnover": [],
-           "extension_status": "requested", "hold_end": date(2026, 12, 4), "note": "Original outlook"}
+           "extension_status": "requested", "hold_end": date(2026, 12, 4), "note": "Original outlook",
+           "pricing_message_id": 808}
     run(update_holds(manager, 101, [row], today, True, restore_holds=True))
     assert all(day["isAvailable"] == 0 for day in days.values())
+
+    queued = syncer.db.one("SELECT reservation_id FROM extension_messages WHERE id=808")
+    assert queued["reservation_id"] == 17
+    syncer.db.execute("UPDATE extension_messages SET processed=1 WHERE id=808")
+    run(update_holds(manager, 101, [row], today, True, restore_holds=False))
+    assert syncer.db.one("SELECT processed FROM extension_messages WHERE id=808")["processed"] == 1
 
     days[open_with_note].update(status="available", isAvailable=1)
     days[without_note].update(status="available", isAvailable=1, note="")
