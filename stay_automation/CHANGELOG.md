@@ -1,3 +1,7 @@
+## 0.6.140
+
+- When an owner disables extension pricing, retire tracked rates and roll back matching future automation prices to their saved base rates. Preserve newer calendar prices.
+
 ## 0.6.139
 
 - Queue extension pricing when a verified calendar note records an extension. Use the booked checkout and preserve staff calendar overrides.
