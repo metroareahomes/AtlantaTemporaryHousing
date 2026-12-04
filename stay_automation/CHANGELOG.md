@@ -1,3 +1,7 @@
+## 0.6.139
+
+- Queue extension pricing when a verified calendar note records an extension. Use the booked checkout and preserve staff calendar overrides.
+
 ## 0.6.138
 
 - Recognize Mike’s Home Assistant username in Owner settings.
