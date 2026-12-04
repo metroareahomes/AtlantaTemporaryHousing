@@ -6,7 +6,7 @@ from itertools import groupby
 from httpx import HTTPError
 
 from .extension_preview import scan_extensions, scan_kurt, turnover_nights
-from .extension_pricing import blocked
+from .extension_pricing import blocked, queue_extension_message, read_settings
 from .hostaway import HostawayError
 
 
@@ -224,6 +224,10 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
         report = {"changes": 0, "candidates": 0, "skipped": 0}
     report["candidates"] += len(desired)
     changes = []
+    pricing_messages = {
+        row["id"]: row["pricing_message_id"] for row in rows
+        if not row.get("error") and row.get("pricing_message_id")
+    } if notes_enabled and read_settings(db)[owner]["enabled"] else {}
     obsolete_notes = set()
     hold_records = {}
     failed_note_removals = set()
@@ -307,6 +311,8 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                 if marker:
                     text = calendar_hold_note(marker, label, outlooks.get(rid)) if notes_enabled else marker
                 if owned_note and (blocked(day) or not restore_holds) and note == text and old["reservation_id"] == rid:
+                    if marker and rid in pricing_messages:
+                        queue_extension_message(db, pricing_messages[rid], rid)
                     checkout = checkouts.get(rid)
                     if old["hold_label"] != label or (checkout and old["checkout_date"] != checkout):
                         db.execute(
@@ -398,6 +404,9 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                     "(listing_id, night, reservation_id, marker, original_note, hold_label, checkout_date) VALUES(?,?,?,?,?,?,?)",
                     (listing, iso, *record),
                 )
+                reservation, marker, *_ = record
+                if marker and reservation in pricing_messages:
+                    queue_extension_message(db, pricing_messages[reservation], reservation)
             elif availability == 1 or night in obsolete_notes:
                 db.execute("DELETE FROM extension_live_holds WHERE listing_id=? AND night=?", (listing, iso))
             report["changes"] += 1
