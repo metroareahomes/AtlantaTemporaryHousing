@@ -34,7 +34,11 @@ button { min-height: 32px; }
 body > header { position: sticky; top: 0; z-index: 60; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 28px; justify-content: space-between;
          padding: 14px 28px 0; border-bottom: 1px solid var(--line); background: var(--paper); }
-.bar-left { display: flex; align-items: baseline; gap: 32px; flex-wrap: wrap; }
+.bar-left { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+            gap: 0 24px; flex: 1 1 auto; }
+.header-help { justify-self: end; display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px;
+               color: var(--accent); font-weight: 650; text-decoration: none; white-space: nowrap; }
+.header-help:hover, .header-help[aria-current="page"] { text-decoration: underline; }
 .brand { font-weight: 800; font-size: 19px; letter-spacing: -.03em; }
 nav { display: flex; flex-wrap: wrap; gap: 0 22px; align-items: center; overflow: visible; }
 nav a { padding: 6px 0 11px; color: var(--muted); text-decoration: none; font-weight: 500; white-space: nowrap;
@@ -227,7 +231,9 @@ p > button.primary { margin-top: 8px; }
   .h .stay, .h .climate, .h > div:nth-child(4) { grid-column: 1 / -1; }
   .q { flex-direction: column; }
   button, .chip { min-height: 40px; display: inline-flex; align-items: center; }
-  .bar-left { width: 100%; gap: 8px 20px; }
+  .bar-left { width: 100%; grid-template-columns: 1fr auto; gap: 0 12px; }
+  .bar-left .header-help { grid-column: 2; grid-row: 1; }
+  .bar-left > nav { grid-column: 1 / -1; }
   nav { gap: 0 16px; max-width: 100%; }
   .bar-left nav { position: relative; }
   .bar-left .menu { position: static; }
