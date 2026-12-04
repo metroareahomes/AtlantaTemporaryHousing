@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% set active = 'events' %}
 {% block body %}
-<div class="page-head"><h1>Log</h1></div>
+<div class="page-head"><h1>Activity log</h1></div>
 <form method="get" action="events" class="toolbar" id="log-filters">
   <a class="chip {{ 'on' if not level }}" href="events?q={{ q|urlencode }}&amp;kind={{ kind|urlencode }}{% if property_id is not none %}&amp;property_id={{ property_id }}{% endif %}">All</a>
   <a class="chip {{ 'on' if level == 'error' }}" href="events?level=error&q={{ q|urlencode }}&amp;kind={{ kind|urlencode }}{% if property_id is not none %}&amp;property_id={{ property_id }}{% endif %}">Errors</a>

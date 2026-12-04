@@ -47,7 +47,11 @@ nav a { padding: 6px 0 11px; color: var(--muted); text-decoration: none; font-we
 .menu-panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 168px;
               background: var(--card); border: 1px solid var(--line); display: grid; padding: 4px 0; }
 nav .menu-panel a { padding: 8px 14px; margin: 0; border: 0; color: var(--ink); }
-nav .menu-panel a.on { font-weight: 700; }
+nav .menu-panel a[aria-current="page"] { font-weight: 700; }
+nav > a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+nav .menu-panel { max-height: min(62dvh, 34rem); overflow-y: auto; }
+nav .menu-panel a { white-space: normal; min-width: 13rem; }
+.menu-label { border-top: 1px solid var(--line); padding: 7px 14px 0; color: var(--muted); font-size: 12px; }
 nav a:hover { color: var(--ink); }
 nav a.on { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
 .meta { display: flex; align-items: center; gap: 16px; color: var(--muted); font: 12px var(--mono); flex-wrap: wrap;
@@ -62,6 +66,15 @@ nav a.on { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600;
 
 main { padding: 26px 28px 60px; max-width: 1500px; margin: 0 auto; }
 .page-head { margin-bottom: 20px; }
+.today-links { display: flex; gap: 8px 18px; flex-wrap: wrap; margin-top: 8px; }
+.help-question { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.help-question input { flex: 1 1 16rem; min-width: 0; }
+.help-result { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 4px; }
+.help-result p, .help-topics p { margin: 5px 0; }
+.help-topics { padding-left: 0; list-style: none; }
+.help-topics li { padding: 8px 0; border-top: 1px solid var(--line); }
+.help-topics summary { cursor: pointer; font-weight: 600; }
+#staff-lock-codes, #visitor-codes, #alert-recipients, #unassigned-devices { scroll-margin-top: 12rem; }
 .page-head h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.035em; }
 .page-head p { margin: 2px 0 0; color: var(--muted); }
 h2 { font-size: 17px; font-weight: 700; margin: 38px 0 4px; letter-spacing: -.02em; }

@@ -6,6 +6,7 @@
   <h1>Properties</h1>
   <p>Lock automation is on for {{ automation.locks }} of {{ automation.homes }} homes.
     Thermostat automation is on for {{ automation.therms }} of {{ automation.homes }}.</p>
+  <a href="properties#unassigned-devices">Unassigned devices</a>
 </div>
 
 {% include "owner_filter.html" %}
@@ -36,7 +37,7 @@
   <thead><tr><th scope="col">Home</th><th scope="col">Devices</th><th scope="col" class="c">Lock auto</th><th scope="col" class="c">Thermostat auto</th><th scope="col">Backup code</th><th scope="col" class="c">Active</th></tr></thead>
   <tbody>
   {% for p in properties %}
-  <tr class="home {{ '' if p.active else 'inactive' }}" id="home-{{ p.id }}" data-name="{{ p.name|lower }}">
+  <tr class="home {{ '' if p.active else 'inactive' }}" id="home-{{ p.id }}" data-name="{{ p.name|lower }} {{ (p.address or '')|lower }}">
     <td class="h-main">
       <input name="name_{{ p.id }}" value="{{ p.name }}" aria-label="Name">
       <div class="sub">{{ p.hostaway_name }} · #{{ p.hostaway_listing_id }} · Owner: {{ p.owner_scope or 'not confirmed — check Hostaway tags' }}</div>
@@ -78,7 +79,7 @@
 
 <section class="panel">
 {% if not selected_owner %}
-<h2>Unassigned devices</h2>
+<h2 id="unassigned-devices">Unassigned devices</h2>
 <p class="sub">These are in Home Assistant and not tied to a home yet.</p>
 {% if open_locks or open_thermostats %}
 <div class="scroll">
