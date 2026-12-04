@@ -291,6 +291,8 @@ async def review_reservation(syncer, client, row):
             row["inquiry_action"] = row["next_action"]
         return
     extension_raised = status in ("considering", "requested", "confirmed")
+    if status in ("requested", "confirmed") or (status == "considering" and end is not None):
+        row["pricing_message_id"] = guest_id
     contact_for_extension = not row["short_stay"] or (
         extension_raised and result.get("contact_appropriate") is True
     )
