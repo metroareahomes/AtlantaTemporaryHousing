@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% set active = 'extension-preview' %}
 {% block body %}
-<div class="page-head"><h1>Who’s extending? - {{ extension_owner }}</h1></div>
+<div class="page-head"><h1>Who’s extending?</h1></div>
+{% include "extension_owner_filter.html" %}
 <section class="panel">
 <p>Review current and upcoming reservations across {{ extension_owner }}’s homes. This preview reads Hostaway conversations without changing the calendar or sending messages. <a href="#extension-automation-guide">How the live automation works</a></p>
 <form action="extension-preview" method="get">

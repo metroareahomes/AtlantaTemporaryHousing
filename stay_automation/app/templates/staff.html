@@ -1,10 +1,10 @@
 {% extends "base.html" %}{% set active = 'staff' %}
 {% block body %}
-<div class="page-head"><h1>Staff</h1><p>Lock codes for staff, visitors, and who gets alerted.</p></div>
+<div class="page-head"><h1>Staff &amp; visitor codes</h1><p>Lock codes for staff, visitors, and who gets alerted.</p></div>
 <div class="narrow">
 <form method="post" action="staff-save" id="save-staff" data-save-label="Save staff">
 <section class="panel">
-<h2>Staff lock codes</h2>
+<h2 id="staff-lock-codes">Staff lock codes</h2>
 {% include "owner_filter.html" %}
 <input type="hidden" name="owner" value="{{ selected_owner }}">
 <p class="sub">{% if selected_owner %}New staff codes are added to {{ selected_owner }}’s homes with lock automation on.
@@ -39,7 +39,7 @@
 </form>
 
 <section class="panel">
-<h2>Visitor (preview) codes</h2>
+<h2 id="visitor-codes">Visitor (preview) codes</h2>
 <p class="sub">A temporary 4-digit code for someone previewing a home. It goes onto the lock right away and is removed
   automatically when the time is up. Leave the code blank to have one picked. Only homes with Lock automation ticked are listed.</p>
 <div class="scroll">
@@ -71,7 +71,7 @@
 
 <form method="post" action="recipients-save" id="save-recipients" data-save-label="Save recipients">
 <section class="panel">
-<h2>Alert recipients</h2>
+<h2 id="alert-recipients">Alert recipients</h2>
 <p class="sub">Choose the homes and interruptions each person receives. Email is sent through the server in Setup.
 The existing Setup app-alert fallback still receives all owners; clear it if you want only recipient-specific routing.</p>
 <p class="sub">Hostaway owner tags: {% for owner, count in owner_counts.items() %}{{ owner }}: {{ count }} homes{{ ' · ' if not loop.last }}{% endfor %}. Review unconfirmed owners on Properties before relying on owner-only alerts.</p>

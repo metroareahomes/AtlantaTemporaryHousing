@@ -261,7 +261,7 @@ def test_mike_settings_are_independent_and_listing_scoped(syncer):
     assert calendar_enabled_for(syncer.db, "Mike")
     assert not calendar_enabled_for(syncer.db, "Kurt")
     turnover = client.get("/turnover-rules?owner=Mike")
-    assert "Turnover rules - Mike" in turnover.text
+    assert 'href="turnover-rules?owner=Mike"' in turnover.text
     assert 'name="turnover_long"' in turnover.text
     assert 'name="turnover_long"' not in response.text
     assert client.post("/turnover-rules?owner=Mike", data={"turnover_long": "-1"}).status_code == 422

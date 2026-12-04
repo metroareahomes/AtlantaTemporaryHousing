@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% set active = 'navigation-help' %}
+{% block body %}
+<div class="page-head"><h1>Ask Stay Automation</h1></div>
+<div class="narrow">
+  <section class="panel">
+    <form method="post" action="navigation-help{{ owner_query }}">
+      <label for="question">What are you trying to find or do?</label>
+      <div class="help-question">
+        <input id="question" name="question" type="search" value="{{ question }}" maxlength="240"
+               placeholder="Where can I change a cleaner’s code?" autocomplete="off" required>
+        <button type="submit" class="primary">Find an answer</button>
+      </div>
+      <p class="sub">Search the Stay Automation guide. Use general questions and leave out guest details and access codes.</p>
+    </form>
+  </section>
+  {% if question %}
+  <section class="panel">
+    <h2>{% if matches %}Suggested answers{% else %}No matching answer{% endif %}</h2>
+    {% for topic in matches %}
+      <article class="help-result">
+        <h3>{{ topic.title }}</h3>
+        <p>{{ topic.answer }}</p>
+        <a href="{{ topic_url(topic, nav_owner) }}">{{ topic.path }}</a>
+      </article>
+    {% else %}
+      <p>Try a feature name or browse the topics below.</p>
+    {% endfor %}
+  </section>
+  {% endif %}
+  <section class="panel">
+    <h2>Browse topics</h2>
+    <ul class="help-topics">
+      {% for topic in topics %}
+      <li><details>
+        <summary>{{ topic.title }}</summary>
+        <p>{{ topic.answer }}</p>
+        <a href="{{ topic_url(topic, nav_owner) }}">{{ topic.path }}</a>
+      </details></li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

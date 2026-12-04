@@ -1,9 +1,9 @@
 {% extends "base.html" %}{% set active = 'setup' %}
 {% from "_setup_fields.html" import help, number, text, checkbox with context %}
 {% block body %}
-<div class="page-head"><h1>Setup</h1></div>
+<div class="page-head"><h1>Settings</h1></div>
 <nav class="setup-tabs" aria-label="Setup sections">
-{% for key, title in setup_sections %}
+{% for key, title in setup_sections if key != 'pricing' or setup_section == 'pricing' %}
 <a href="setup?section={{ key }}" {% if setup_section == key %}aria-current="page"{% endif %}>{{ title }}</a>
 {% endfor %}
 </nav>

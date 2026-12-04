@@ -1,13 +1,20 @@
 {% extends "base.html" %}{% set active = 'status' %}
 {% block body %}
 <div id="board">
-<div class="page-head"><h1>{% if show == 'attention' %}Needs attention{% else %}Homes{% endif %}</h1></div>
+<div class="page-head">
+  <h1>Today</h1>
+  <div class="today-links">
+    <a href="navigation-help{{ owner_query }}">Ask Stay Automation</a>
+    <a href="extension-preview{{ owner_query }}">Who’s extending?</a>
+    <a href="staff-signin/booking-guide">Booking &amp; Payment Guide</a>
+  </div>
+</div>
 
 {% include "owner_filter.html" %}
 
 <div class="kpis">
   <a class="kpi bad {{ 'zero' if not problems }} {{ 'on' if show == 'attention' }}" href="?show=attention&sort={{ sort }}&q={{ q|urlencode }}{% if selected_owner %}&owner={{ selected_owner|urlencode }}{% endif %}">
-    <div class="n">{{ problems }}</div><div class="l">Need attention</div></a>
+    <div class="n">{{ problems }}</div><div class="l">Needs attention</div></a>
   <a class="kpi {{ 'on' if show == 'arriving' }}" href="?show=arriving&sort={{ sort }}&q={{ q|urlencode }}{% if selected_owner %}&owner={{ selected_owner|urlencode }}{% endif %}">
     <div class="n">{{ counts.arriving_today + counts.turnover_today }}</div><div class="l">Arriving today</div></a>
   <a class="kpi {{ 'on' if show == 'departing' }}" href="?show=departing&sort={{ sort }}&q={{ q|urlencode }}{% if selected_owner %}&owner={{ selected_owner|urlencode }}{% endif %}">

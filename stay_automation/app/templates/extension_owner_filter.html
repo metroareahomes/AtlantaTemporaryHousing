@@ -1,0 +1,7 @@
+<nav class="toolbar" aria-label="Portfolio">
+  <span class="sub">Owner</span>
+  {% for name in extension_owners %}
+  <a class="chip {{ 'on' if extension_owner == name }}" href="{{ active }}?owner={{ name|urlencode }}"
+     {% if extension_owner == name %}aria-current="page"{% endif %}>{{ name }}</a>
+  {% endfor %}
+</nav>

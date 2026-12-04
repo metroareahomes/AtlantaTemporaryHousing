@@ -20,52 +20,45 @@
     <div class="bar-left">
       <div class="brand">Stays</div>
       <nav aria-label="Main navigation">
-        <a href=".{% if selected_owner %}?owner={{ selected_owner|urlencode }}{% endif %}" class="{{ 'on' if active == 'status' }}" {{ 'aria-current=page' if active == 'status' }}>Status</a>
-        <a href="properties{% if selected_owner %}?owner={{ selected_owner|urlencode }}{% endif %}" class="{{ 'on' if active == 'properties' }}" {{ 'aria-current=page' if active == 'properties' }}>Properties</a>
-        <a href="staff" class="{{ 'on' if active == 'staff' }}" {{ 'aria-current=page' if active == 'staff' }}>Staff &amp; access</a>
-        <details class="menu {{ 'on' if active in ['setup', 'events'] }}">
-          <summary>Setup</summary>
+        <a href=".{{ owner_query }}" {{ 'aria-current=page' if active == 'status' }}>Today</a>
+        <a href="properties{{ owner_query }}" {{ 'aria-current=page' if active == 'properties' }}>Properties</a>
+        <details class="menu {{ 'on' if active in ['extension-preview', 'turnover-rules', 'extension-pricing', 'monday-special', 'thursday-special'] }}">
+          <summary>Bookings</summary>
           <div class="menu-panel">
-            {% for key, title in setup_sections %}
-            <a href="setup?section={{ key }}" class="{{ 'on' if active == 'setup' and setup_section == key }}" {{ 'aria-current=page' if active == 'setup' and setup_section == key }}>{{ title }}</a>
-            {% endfor %}
-            <a href="staff-signin/owner">Stripe company setup</a>
-            <a href="events" class="{{ 'on' if active == 'events' }}" {{ 'aria-current=page' if active == 'events' }}>Activity log</a>
-          </div>
-        </details>
-        <details class="menu {{ 'on' if active in ['monday-special', 'thursday-special', 'extension-pricing'] }}">
-          <summary>Pricing</summary>
-          <div class="menu-panel">
-            <a href="monday-special" {{ 'aria-current=page' if active == 'monday-special' }}>The Monday Special</a>
-            <a href="thursday-special" {{ 'aria-current=page' if active == 'thursday-special' }}>The Thursday Special</a>
-            <a href="extension-pricing" {{ 'aria-current=page' if active == 'extension-pricing' }}>Guest Extension Pricing</a>
-          </div>
-        </details>
-        <details class="menu {{ 'on' if active in ['extension-preview', 'turnover-rules'] }}">
-          <summary>Bookings &amp; extensions</summary>
-          <div class="menu-panel">
-            <a href="extension-preview" {{ 'aria-current=page' if active == 'extension-preview' and extension_owner == 'Kurt' }}>Who’s extending? - Kurt</a>
-            <a href="extension-preview?owner=Mike" {{ 'aria-current=page' if active == 'extension-preview' and extension_owner == 'Mike' }}>Who’s extending? - Mike</a>
-            <a href="turnover-rules?owner=Kurt" {{ 'aria-current=page' if active == 'turnover-rules' and extension_owner == 'Kurt' }}>Turnover rules - Kurt</a>
-            <a href="turnover-rules?owner=Mike" {{ 'aria-current=page' if active == 'turnover-rules' and extension_owner == 'Mike' }}>Turnover rules - Mike</a>
-          </div>
-        </details>
-        <details class="menu">
-          <summary>Direct booking</summary>
-          <div class="menu-panel">
-            <a href="https://extend.atlantatemporaryhousing.com/extend/kurt" target="_blank" rel="noopener noreferrer">Extending direct</a>
-            <a href="https://extend.atlantatemporaryhousing.com/extend/mike" target="_blank" rel="noopener noreferrer">Extending direct - Mike</a>
-            <a href="https://atlantatemporaryhousing.com/" target="_blank" rel="noopener noreferrer">Web direct</a>
-            <a href="staff-signin/owner">Owner settings</a>
-            <a href="staff-signin/booking-guide">Booking and extension guide</a>
+            <a href="extension-preview{{ owner_query }}" {{ 'aria-current=page' if active == 'extension-preview' }}>Who’s extending?</a>
+            <a href="extension-pricing{{ owner_query }}" {{ 'aria-current=page' if active == 'extension-pricing' }}>Extension pricing</a>
+            <a href="turnover-rules{{ owner_query }}" {{ 'aria-current=page' if active == 'turnover-rules' }}>Turnover rules</a>
+            <div class="menu-label">Weekly specials</div>
+            <a href="monday-special{{ owner_query }}" {{ 'aria-current=page' if active == 'monday-special' }}>Monday Special</a>
+            <a href="thursday-special{{ owner_query }}" {{ 'aria-current=page' if active == 'thursday-special' }}>Thursday Special</a>
+            <div class="menu-label">Booking websites</div>
+            <a href="https://atlantatemporaryhousing.com/" target="_blank" rel="noopener noreferrer">Direct booking website</a>
+            <a href="https://extend.atlantatemporaryhousing.com/extend/kurt" target="_blank" rel="noopener noreferrer">Extend My Stay (QR) · Kurt</a>
+            <a href="https://extend.atlantatemporaryhousing.com/extend/mike" target="_blank" rel="noopener noreferrer">Extend My Stay (QR) · Mike</a>
+            <div class="menu-label">Guide and reporting</div>
+            <a href="staff-signin/booking-guide">Booking &amp; Payment Guide</a>
             <a href="staff-signin/journey-log">Guest Journey Log</a>
           </div>
         </details>
-        <details class="menu {{ 'on' if active == 'ai-rework' }}">
-          <summary>Guest messages</summary>
+        <details class="menu {{ 'on' if active in ['staff', 'events', 'ai-rework', 'navigation-help'] }}">
+          <summary>Tools</summary>
           <div class="menu-panel">
-            <a href="ai-rework" {{ 'aria-current=page' if active == 'ai-rework' }}>AI Rework</a>
-            <a href="https://hostaway-complaint-analyzer.onrender.com/" target="_blank" rel="noopener noreferrer">Hostaway Complaint Analyzer</a>
+            <a href="staff{{ owner_query }}" {{ 'aria-current=page' if active == 'staff' }}>Staff &amp; visitor codes</a>
+            <a href="events" {{ 'aria-current=page' if active == 'events' }}>Activity log</a>
+            <a href="navigation-help{{ owner_query }}" {{ 'aria-current=page' if active == 'navigation-help' }}>Ask Stay Automation</a>
+            <div class="menu-label">Guest messaging</div>
+            <a href="ai-rework" {{ 'aria-current=page' if active == 'ai-rework' }}>Guest questions &amp; AI rules</a>
+            <a href="https://hostaway-complaint-analyzer.onrender.com/" target="_blank" rel="noopener noreferrer">Complaint Analyzer</a>
+          </div>
+        </details>
+        <details class="menu {{ 'on' if active == 'setup' }}">
+          <summary>Settings</summary>
+          <div class="menu-panel">
+            {% for key, title in setup_sections if key != 'pricing' %}
+            <a href="setup?section={{ key }}" {{ 'aria-current=page' if active == 'setup' and setup_section == key }}>{{ title }}</a>
+            {% endfor %}
+            <a href="staff{{ owner_query }}#alert-recipients">Alert recipients</a>
+            <a href="staff-signin/owner">Owner &amp; Stripe settings</a>
           </div>
         </details>
       </nav>
@@ -93,7 +86,9 @@
     var u = new URL(location.href); u.searchParams.delete("notice"); history.replaceState(null, "", u);
   }
   document.querySelectorAll("details.menu").forEach(function (menu) {
-    document.addEventListener("click", function (e) { if (!menu.contains(e.target)) menu.removeAttribute("open"); });
+    document.addEventListener("click", function (e) {
+      if (!menu.contains(e.target) || e.target.closest(".menu-panel a")) menu.removeAttribute("open");
+    });
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && menu.open) {
         var trigger = menu.querySelector("summary");

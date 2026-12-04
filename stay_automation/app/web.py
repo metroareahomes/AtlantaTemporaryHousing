@@ -36,7 +36,7 @@ from .hostaway import HostawayError
 from .locks import DEFAULT_GUEST_MESSAGE, DEFAULTS, LockManager, _utc, add_time, new_backup_code
 from .reservations import code_status, property_state, within
 from .sync import Syncer
-from . import staff_signin
+from . import navigation_help, staff_signin
 from .setup_help import SETUP_FIELDS
 from .pricing import THURSDAY_END_DAYS, manual_settings, PricingSimulator, DEFAULTS as PRICING_DEFAULTS, TZ as PRICING_TZ, read_config as pricing_config, validate as validate_pricing
 from .property_sheet import PropertySheet, valid_endpoint
@@ -115,10 +115,10 @@ def _board_back(show: str, sort: str, q: str, notice: str = "", *, owner: str = 
 
 SETUP_SECTIONS = (
     ("connections", "Connections"),
-    ("locks", "Locks and guest access"),
-    ("thermostats", "Thermostats"),
+    ("locks", "Lock automation"),
+    ("thermostats", "Thermostat automation"),
     ("pricing", "Pricing rules"),
-    ("alerts", "Staff email alerts"),
+    ("alerts", "Alert delivery"),
 )
 
 
@@ -412,7 +412,13 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
             db.get_setting("last_sync_at"), now,
             timedelta(minutes=max(45, syncer.settings.sync_minutes * 3)))
         webhook_ago, _ = _ago(db.get_setting("last_webhook_at"), now, timedelta(days=365))
+        candidates = (ctx.get("selected_owner"), ctx.get("extension_owner"),
+                      ctx.get("owner"), ctx.get("special_owner"), request.query_params.get("owner"))
+        nav_owner = next((owner for owner in candidates if owner in EXTENSION_OWNERS), "")
         return templates.TemplateResponse(request, name, {
+            "nav_owner": nav_owner,
+            "owner_query": f"?owner={nav_owner}" if nav_owner else "",
+            "extension_owners": EXTENSION_OWNERS,
             "last_sync": _fmt(db.get_setting("last_sync_at"), syncer.tz),
             "last_webhook": _fmt(db.get_setting("last_webhook_at"), syncer.tz),
             "sync_ago": sync_ago,
@@ -422,6 +428,23 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
             "setup_sections": SETUP_SECTIONS,
             **ctx,
         }, status_code=response_status)
+
+    def topic_url(topic, owner):
+        if not (topic.owner_scoped and owner):
+            return topic.href
+        path, separator, fragment = topic.href.partition("#")
+        delimiter = "&" if "?" in path else "?"
+        return f"{path}{delimiter}owner={owner}{separator}{fragment}"
+
+    @app.get("/navigation-help", response_class=HTMLResponse)
+    @app.post("/navigation-help", response_class=HTMLResponse)
+    async def show_navigation_help(request: Request, question: str = Form("", max_length=240)):
+        question = question.strip()
+        response = page(request, "navigation_help.html", question=question,
+                        matches=navigation_help.find_topics(question), topics=navigation_help.TOPICS,
+                        topic_url=topic_url)
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/staff-signin/key", response_class=HTMLResponse)
     async def staff_signin_key(request: Request):

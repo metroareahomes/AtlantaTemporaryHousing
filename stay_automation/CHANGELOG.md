@@ -1,3 +1,8 @@
+## 0.6.142
+
+- Reorganize the Stays menu around Today, Properties, Bookings, Tools, and Settings. Keep existing page URLs.
+- Add Ask Stay Automation, a searchable guide with direct links from Today.
+
 ## 0.6.141
 
 - Create or restore turnover blocks only during the 1 a.m. Eastern calendar run. Daytime reviews can update existing notes and clear obsolete holds.
