@@ -590,6 +590,16 @@ class ExtensionPricing:
             return
         restore_due = clock >= config["restore"] and row["restored_on"] != service_date
         if row["applied"] and not restore_due:
+            # Older tracked rows have no verification record. The caller already
+            # read this night from Hostaway, so record a match without rewriting it.
+            if row["verified_at"] is None:
+                current = money(day["price"])
+                known_rates = {money(row[field]) for field in ("rate", "snapshot_rate") if row[field] is not None}
+                if current in known_rates:
+                    self.db.execute(
+                        "UPDATE extension_rates SET verified_rate=?, verified_at=? WHERE listing_id=? AND night=?",
+                        (str(current), self.s.now().astimezone(TZ).isoformat(), *key),
+                    )
             return
         target = (row["snapshot_rate"] if restore_due and row["captured_on"] == service_date
                   else row["rate"])
