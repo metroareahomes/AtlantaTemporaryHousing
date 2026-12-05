@@ -1252,7 +1252,22 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
                          if enabled_at else "")
         schedule = {key: datetime.strptime(config[key], "%H:%M").strftime("%I:%M %p").lstrip("0")
                     for key in ("save", "restore")}
+        today = syncer.now().astimezone(PRICING_TZ).date().isoformat()
+        active_rates = [dict(row) for row in db.query(
+            "SELECT rates.listing_id, rates.night, rates.checkout_night, rates.verified_rate, "
+            "rates.verified_at, rates.written_at, "
+            "COALESCE(properties.name, CAST(rates.listing_id AS TEXT)) AS property "
+            "FROM extension_rates AS rates LEFT JOIN properties "
+            "ON properties.hostaway_listing_id=rates.listing_id "
+            "WHERE rates.owner=? AND rates.tracking=1 AND rates.applied=1 AND rates.night>=? "
+            "ORDER BY property, rates.listing_id, rates.night", (owner, today),
+        )]
+        for row in active_rates:
+            for key in ("verified_at", "written_at"):
+                if row[key]:
+                    row[key] = datetime.fromisoformat(row[key]).strftime("%b %d, %Y %I:%M %p %Z")
         return page(request, "extension_pricing.html", owner=owner, owners=EXTENSION_OWNERS,
+                    active_rates=active_rates,
                     config=config, schedule=schedule, enabled_since=enabled_since,
                     report_rows=rows, report_totals=totals)
 
