@@ -1,3 +1,7 @@
+## 0.6.145
+
+- Verify previously applied extension rates during the next regular pricing check without rewriting the calendar.
+
 ## 0.6.144
 
 - Show tracked extension nights, the last Hostaway-verified rate and time, and the last successful write time on each owner's pricing page.
