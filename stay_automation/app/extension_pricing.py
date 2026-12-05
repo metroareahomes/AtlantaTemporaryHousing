@@ -624,8 +624,10 @@ class ExtensionPricing:
             row = row | {"base_rate": str(base), "rate": target}
         record_price_window(self.db, row, verified_at)
         self.db.execute(
-            "UPDATE extension_rates SET applied=1, restored_on=? WHERE listing_id=? AND night=?",
-            (service_date if restore_due else row["restored_on"], *key),
+            "UPDATE extension_rates SET applied=1, restored_on=?, verified_rate=?, verified_at=?, "
+            "written_at=COALESCE(?, written_at) WHERE listing_id=? AND night=?",
+            (service_date if restore_due else row["restored_on"], str(target_price), verified_at.isoformat(),
+             verified_at.isoformat() if current != target_price else None, *key),
         )
         self.db.log("pricing.extension_rate", f"Verified listing {listing_id} on {night} at {target}")
 
@@ -828,12 +830,14 @@ class ExtensionPricing:
                         verified, = await self.s.hostaway.pricing_calendar(listing, night, night)
                         if money(verified["price"]) != target:
                             raise ValueError("Extension price readback did not match")
-                    self.db.execute(
-                        "UPDATE extension_rates SET rate=?,stay_average_rate=?,snapshot_rate=?,applied=1,tracking=? "
-                        "WHERE listing_id=? AND night=?",
-                        (str(target), row["average"], str(target), 1, listing, night),
-                    )
                     verified_at = self.s.now().astimezone(TZ)
+                    self.db.execute(
+                        "UPDATE extension_rates SET rate=?,stay_average_rate=?,snapshot_rate=?,applied=1,tracking=1, "
+                        "verified_rate=?, verified_at=?, written_at=COALESCE(?, written_at) "
+                        "WHERE listing_id=? AND night=?",
+                        (str(target), row["average"], str(target), str(target), verified_at.isoformat(),
+                         verified_at.isoformat() if current != target else None, listing, night),
+                    )
                     record_price_window(self.db, row | {"rate": str(target)}, verified_at)
                     self.db.log("pricing.extension_rate", f"Recalculated listing {listing} on {night} at {target}",
                                 reservation_id=row["reservation_id"])

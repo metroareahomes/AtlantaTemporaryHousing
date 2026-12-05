@@ -1,3 +1,8 @@
+## 0.6.144
+
+- Show tracked extension nights, the last Hostaway-verified rate and time, and the last successful write time on each owner's pricing page.
+- Load the recalculation preview inside the authenticated Stay Automation page in the Home Assistant mobile app.
+
 ## 0.6.143
 
 - Put Ask Stay Automation in the persistent Stays header for one-tap access on every page.

@@ -95,3 +95,24 @@ def test_unknown_navigation_question_shows_topic_index_and_escapes_input(syncer)
     assert "No matching answer" in response.text
     assert "Browse topics" in response.text
     assert "<script>unrelated</script>" not in response.text
+
+
+def test_extension_pricing_shows_only_selected_owners_applied_nights(syncer):
+    for listing, owner, applied, tracking, rate in (
+        (1101, "Kurt", 1, 1, "187.21"),
+        (1102, "Mike", 1, 1, "188.22"),
+        (1103, "Kurt", 0, 1, "189.23"),
+        (1104, "Kurt", 1, 0, "190.24"),
+    ):
+        syncer.db.execute(
+            "INSERT INTO extension_rates(listing_id,night,rate,owner,applied,tracking,verified_rate) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (listing, "2099-12-07", rate, owner, applied, tracking, rate),
+        )
+    html = TestClient(create_app(syncer)).get("/extension-pricing?owner=Kurt").text
+    assert "187.21" in html
+    assert "188.22" not in html
+    assert "189.23" not in html
+    assert "190.24" not in html
+    assert 'id="extension-pricing-preview-button"' in html
+    assert 'href="extension-pricing-refresh"' not in html

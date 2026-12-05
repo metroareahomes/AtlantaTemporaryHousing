@@ -64,8 +64,25 @@
 </section>
 <section class="panel">
 <h2>Active extension pricing</h2>
-<a href="extension-pricing-refresh">Preview recalculation for Kurt and Mike</a>
-<p>The preview shows upcoming extension holds and tracked prices. For holds without a saved price, the preview reads the current Hostaway rate and shows a proposed rate when the night qualifies. These proposals are for review. The Apply button updates ready saved stay-average prices.</p>
+<p>Upcoming nights the automation is still tracking. Rates reflect the last Hostaway verification and may change after a later sync or calendar edit.</p>
+{% if active_rates %}
+<div style="overflow-x:auto"><table>
+<thead><tr><th scope="col">Property</th><th scope="col">Checkout</th><th scope="col">Night</th><th scope="col">Verified rate</th><th scope="col">Last verified</th><th scope="col">Last written</th></tr></thead>
+<tbody>
+{% for row in active_rates %}
+<tr><td>{{ row.property }}</td><td>{{ row.checkout_night or '—' }}</td><td>{{ row.night }}</td>
+<td>{{ row.verified_rate or '—' }}</td><td>{{ row.verified_at or 'Awaiting next verification' }}</td>
+<td>{{ row.written_at or '—' }}</td></tr>
+{% endfor %}
+</tbody>
+</table></div>
+{% else %}
+<p>No upcoming nights with applied extension pricing are currently tracked for {{ owner }}.</p>
+{% endif %}
+<button type="button" id="extension-pricing-preview-button">Preview recalculation for Kurt and Mike</button>
+<p id="extension-pricing-preview-status" role="status"></p>
+<div id="extension-pricing-preview"></div>
+<script src="static/extension-pricing-preview.js?v={{ css_v }}" defer></script>
 </section>
 <section class="panel">
 <h2>Booked marked-up nights{% if owner %} for {{ owner }}{% endif %}</h2>

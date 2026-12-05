@@ -2,7 +2,7 @@
 {% block body %}
 <div class="page-head"><h1>Recalculate active extension pricing</h1></div>
 <a href="extension-pricing">Back to Guest Extension Pricing</a>
-<section class="panel">
+<section class="panel" id="extension-pricing-preview-results">
 <p>Review extension holds and tracked prices for Kurt and Mike. For a hold without a saved price, the preview shows the live calendar rate and a proposed rate when the night qualifies. Applying changes updates ready saved stay-average prices only. Proposed first-time rates are for review.</p>
 {% if message %}<p role="status">{{ message }}</p>{% endif %}
 {% if rows %}
