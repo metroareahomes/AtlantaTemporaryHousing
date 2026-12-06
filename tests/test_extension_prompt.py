@@ -1,0 +1,24 @@
+from datetime import date, datetime, timedelta, timezone
+
+from app.extension_prompt import date_prompt, numbered_prompt, read_structured_reply
+
+
+def test_automated_message_and_date_alone_do_not_displace_the_open_prompt():
+    checkout = date(2026, 12, 10)
+    start = datetime(2026, 12, 6, tzinfo=timezone.utc)
+    messages = [
+        (False, numbered_prompt("Valley Oaks", checkout)),
+        (False, "Here are your Wi-Fi details."),
+        (True, "1"),
+        (False, date_prompt(checkout)),
+        (False, "Trash day is tomorrow."),
+        (True, "12/18/2026"),
+        (True, "EXTEND 12/18/2026"),
+    ]
+    thread = {idx: (start + timedelta(minutes=idx), incoming, body)
+              for idx, (incoming, body) in enumerate(messages)}
+    reply, _, _ = read_structured_reply(dict(list(thread.items())[:-1]), checkout)
+    assert reply["choice"] == "1"
+    assert "end" not in reply
+    reply, _, _ = read_structured_reply(thread, checkout)
+    assert reply["end"] == date(2026, 12, 18)

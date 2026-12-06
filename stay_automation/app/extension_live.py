@@ -1,12 +1,13 @@
 """Opt-in Hostaway calendar holds and selected-property checkout messages."""
 import json
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from itertools import groupby
 
 from httpx import HTTPError
 
 from .extension_preview import scan_extensions, scan_kurt, turnover_nights
-from .extension_pricing import blocked, queue_extension_message, read_settings
+from .extension_pricing import TZ, blocked, queue_extension_message, read_settings
+from .extension_prompt import date_prompt, numbered_prompt
 from .hostaway import HostawayError
 
 
@@ -176,23 +177,80 @@ def owns_hold(day, record, daily_marker, listing):
     ))
 
 
+async def write_status_note(syncer, listing, night, reservation, note):
+    hostaway = syncer.hostaway
+    await hostaway.apply_calendar_intervals(listing, [
+        {"startDate": night, "endDate": night, "note": note},
+    ])
+    verified, = await hostaway.pricing_calendar(listing, night, night)
+    if (verified.get("note") or "") != note:
+        raise ValueError("Hostaway did not verify the extension status note")
+    action = "updated" if note else "cleared"
+    syncer.db.log("extension.status_note", f"Extension status note {action} for listing {listing} on {night}.",
+                  reservation_id=reservation)
+
+
+async def reconcile_status_notes(syncer, listing, rows, desired, today, enabled, restore_holds):
+    """Track status notes independently of availability and protect staff edits."""
+    db = syncer.db
+    archived = {
+        item["reservation_id"]: item for item in db.query(
+            "SELECT * FROM extension_status_notes WHERE listing_id=?", (listing,),
+        )
+    }
+    held = {reservation for reservation, _ in desired.values()}
+    for row in rows:
+        if row.get("error"):
+            continue
+        rid, night = row["id"], row["departure_date"]
+        status = row.get("extension_status_note")
+        old = archived.get(rid)
+        if old and (old["night"] != night or rid in held or not status or not enabled):
+            day, = await syncer.hostaway.pricing_calendar(listing, old["night"], old["night"])
+            if (day.get("note") or "") == old["note"]:
+                await write_status_note(syncer, listing, old["night"], rid, "")
+            db.execute("DELETE FROM extension_status_notes WHERE reservation_id=?", (rid,))
+            old = None
+        if not enabled or not status or rid in held or night < today.isoformat():
+            continue
+        day, = await syncer.hostaway.pricing_calendar(listing, night, night)
+        current = day.get("note") or ""
+        if current and (old is None or current != old["note"]):
+            continue
+        if old and not current and not restore_holds:
+            continue
+        note = f"{status} [Stay Automation status {listing}/stay-{rid}]"
+        if current != note:
+            await write_status_note(syncer, listing, night, rid, note)
+            db.execute("INSERT OR REPLACE INTO extension_status_notes VALUES (?,?,?,?)",
+                       (rid, listing, night, note))
+
+
 async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=None, owner="Kurt", restore_holds=True):
     db, hostaway = syncer.db, syncer.hostaway
     rules = hold_settings(db, owner)
     adjusted = [apply_hold_rules(row, rules) for row in rows]
     desired, _ = calendar_plan([plan for plan, _ in adjusted], today)
     original, releasable = calendar_plan(rows, today)
+    if any(row.get("extension_status_note") for row in rows) or db.one(
+        "SELECT 1 FROM extension_status_notes WHERE listing_id=?", (listing,),
+    ):
+        await reconcile_status_notes(syncer, listing, rows, desired, today, notes_enabled, restore_holds)
     note_dates = {}
     for night, (reservation, _) in sorted(desired.items()):
         note_dates.setdefault(reservation, night)
     reviewed = {row["id"] for row in rows if not row.get("error")}
     trimmable = {plan["id"]: labels for plan, labels in adjusted}
-    outlooks = {row["id"]: row.get("note", "") for row in rows if not row.get("error")}
+    outlooks = {
+        row["id"]: row.get("extension_status_note") or row.get("note", "")
+        for row in rows if not row.get("error")
+    }
     dated_extension_checkouts = {
         (row["id"], row["departure_date"]) for row in rows
         if not row.get("error") and row.get("hold_end")
         and row.get("extension_status") in ("requested", "confirmed")
     }
+    dated_outlooks = {row["id"] for row in rows if not row.get("error") and row.get("hold_end")}
     unknown_checkout = {
         row["id"] for row in rows
         if not row.get("error")
@@ -257,7 +315,12 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
                 and old["reservation_id"] in unknown_checkout
             )
             obsolete_turnover = label == "Turnover hold" and old["reservation_id"] in checkouts
-            if not obsolete_turnover and not obsolete_projection and label not in trimmable.get(old["reservation_id"], ()):
+            outside_dated_outlook = (
+                old["reservation_id"] in dated_outlooks
+                and label in ("Guest extension hold", "Turnover after proposed extension")
+            )
+            if not (obsolete_turnover or obsolete_projection or outside_dated_outlook
+                    or label in trimmable.get(old["reservation_id"], ())):
                 if not moving_note:
                     continue
                 clear_note_only = True
@@ -413,7 +476,12 @@ async def update_holds(syncer, listing, rows, today, notes_enabled, *, report=No
             action = {0: "hold", 1: "release", None: "note refresh"}[availability]
             if night in obsolete_notes:
                 action = "obsolete note cleanup"
-            db.log("extension.live_calendar", f"Verified {action} for listing {listing} on {iso}.")
+            previous = owned.get(night)
+            rid = record[0] if record else previous["reservation_id"] if previous else None
+            label = record[3] if record else previous["hold_label"] if previous else None
+            detail = f" {label}." if label else ""
+            db.log("extension.live_calendar", f"Verified {action} for listing {listing} on {iso}.{detail}",
+                   reservation_id=rid)
 
 def log_failed_night(db, listing, iso, report, exc):
     report["failed_nights"] = report.get("failed_nights", 0) + 1
@@ -430,6 +498,68 @@ def live_property(db, listing, owner="Kurt"):
 async def run_extension_live(syncer, *, calendar_only=False, owner="Kurt", restore_holds=False):
     async with syncer.extension_calendar_lock:
         return await _review_live(syncer, calendar_only, owner, restore_holds)
+
+
+async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
+    """Send one logical prompt through the two authorized Hostaway gateways."""
+    db = syncer.db
+    rid, listing = row["id"], row["listing_id"]
+    checkout = date.fromisoformat(row["departure_date"])
+    arrival = date.fromisoformat(row["arrival_date"])
+    local_now = now.astimezone(TZ)
+    if (checkout - arrival).days < 4 or not arrival < local_now.date() < checkout:
+        return False
+    assessment = row.get("checkout_assessment") or {}
+    reply = row.get("structured_reply")
+    prompts = row.get("numbered_prompt_times", [])
+    if reply and reply["choice"] == "1" and "end" not in reply:
+        if row["numbered_prompt_stage"] != "number":
+            return True
+        kind, body = "date", date_prompt(checkout)
+    elif reply and reply["choice"] == "2":
+        if local_now < reply["at"] + timedelta(hours=48) or len(prompts) > 2:
+            return True
+        kind, body = "undecided", numbered_prompt(row["property"], checkout)
+    elif reply or assessment.get("status") not in (None, "unclear"):
+        return bool(prompts)
+    elif prompts:
+        last_prompt = max(prompts)
+        if (local_now.date() < checkout - timedelta(days=10)
+                or local_now < last_prompt + timedelta(hours=48)
+                or len({stamp.date() for stamp in prompts}) > 1):
+            return True
+        kind, body = "reminder", numbered_prompt(row["property"], checkout)
+    else:
+        first_day = arrival + timedelta(days=1)
+        catchup = owner == "Kurt" and (
+            db.get_setting("extension_numbered_catchup_kurt", "") == local_now.date().isoformat()
+        )
+        if not (local_now.date() == first_day or catchup) or local_now.time() < time(10):
+            return False
+        if assessment.get("host_followed_up") or assessment.get("update_promised") or (
+            assessment and assessment.get("checkout_checkin_appropriate") is not True
+        ):
+            return True
+        if db.one("SELECT 1 FROM extension_live_messages WHERE reservation_id=? AND checkout=?",
+                  (rid, checkout.isoformat())):
+            return True
+        kind, body = "initial", numbered_prompt(row["property"], checkout)
+    conversation_id = await syncer.hostaway.extension_conversation(rid, listing)
+    for channel in ("channel", "sms"):
+        claim = db.one(
+            "INSERT OR IGNORE INTO extension_prompt_deliveries VALUES (?,?,?,?) RETURNING reservation_id",
+            (rid, checkout.isoformat(), kind, channel),
+        )
+        if not claim:
+            continue
+        try:
+            await syncer.hostaway.send_extension_message(conversation_id, body, communication_type=channel)
+        except (HostawayError, HTTPError):
+            db.log("extension.prompt_unverified", f"Could not verify {kind} prompt via {channel}.",
+                   level="warning", reservation_id=rid)
+        else:
+            db.log("extension.prompt_sent", f"Sent {kind} extension prompt via {channel}.", reservation_id=rid)
+    return True
 
 
 async def _review_live(syncer, calendar_only, owner, restore_holds):
@@ -470,6 +600,10 @@ async def _review_live(syncer, calendar_only, owner, restore_holds):
             try:
                 if listing not in selected_properties(db, owner) or not live_property(db, listing, owner):
                     break
+                if (not row.get("error") and ai_enabled
+                        and db.get_bool(f"extension_numbered_{owner.lower()}")
+                        and await send_numbered_checkin(syncer, row, now, owner)):
+                    continue
                 due = row.get("checkout_checkin_due")
                 checkout = row["departure_date"]
                 if (row.get("error") or not due or not due <= now < due + timedelta(days=1) or

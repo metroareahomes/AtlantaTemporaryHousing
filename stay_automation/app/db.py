@@ -33,6 +33,19 @@ CREATE TABLE IF NOT EXISTS extension_live_holds (
     hold_label TEXT,
     PRIMARY KEY (listing_id, night)
 );
+CREATE TABLE IF NOT EXISTS extension_status_notes (
+    reservation_id INTEGER PRIMARY KEY,
+    listing_id INTEGER NOT NULL,
+    night TEXT NOT NULL,
+    note TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS extension_prompt_deliveries (
+    reservation_id INTEGER NOT NULL,
+    checkout TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    PRIMARY KEY (reservation_id, checkout, prompt, channel)
+);
 CREATE TABLE IF NOT EXISTS extension_live_messages (
     reservation_id INTEGER NOT NULL,
     checkout TEXT NOT NULL,
