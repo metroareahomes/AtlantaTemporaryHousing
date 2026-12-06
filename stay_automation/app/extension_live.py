@@ -534,6 +534,8 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
         catchup = owner == "Kurt" and (
             db.get_setting("extension_numbered_catchup_kurt", "") == local_now.date().isoformat()
         )
+        if catchup and (checkout - local_now.date()).days < 4:
+            return True
         if not (local_now.date() == first_day or catchup) or local_now.time() < time(10):
             return False
         if assessment.get("host_followed_up") or assessment.get("update_promised") or (
