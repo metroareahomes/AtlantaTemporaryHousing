@@ -22,7 +22,7 @@ from fastapi.templating import Jinja2Templates
 
 from .extension_live import HOLD_FIELDS, calendar_enabled_for, displayed_turnover_nights, hold_settings, live_property, owner_setting, run_extension_live, selected_properties
 from .extension_preview import interpret_inquiry_reply, local_scenario_time, scan_extensions, simulate_inquiry
-from .extension_pricing import OWNERS as EXTENSION_OWNERS, SETTINGS_KEY as EXTENSION_SETTINGS_KEY
+from .extension_pricing import OWNERS as EXTENSION_OWNERS, SETTINGS_KEY as EXTENSION_SETTINGS_KEY, TZ
 from .extension_pricing import read_settings as extension_rules, validate_settings as validate_extension_rules
 from .extension_report import report_rows as extension_report_rows
 from .booking_report import report_window, thursday_bookings
@@ -1110,6 +1110,10 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
     def extension_live_controls(owner):
         return {
             "calendar_refresh": refreshes[owner],
+            "numbered_prompt_enabled": db.get_bool(f"extension_numbered_{owner.lower()}"),
+            "numbered_catchup_today": owner == "Kurt" and (
+                db.get_setting("extension_numbered_catchup_kurt", "") == syncer.now().astimezone(TZ).date().isoformat()
+            ),
             "extension_owner": owner,
             "live_calendar": calendar_enabled_for(db, owner),
             "live_selected": selected_properties(db, owner),
@@ -1146,6 +1150,18 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
         rules = submitted_hold_rules(owner, await request.form())
         db.set_setting(owner_setting("extension_hold_rules", owner), json.dumps(rules))
         return RedirectResponse(f"turnover-rules?owner={owner}&notice=Turnover+rules+saved", status_code=303)
+
+    @app.post("/extension-numbered-settings")
+    async def save_extension_numbered_settings(enabled: bool = Form(False), catchup: bool = Form(False),
+                                               owner: str = "Kurt"):
+        validate_owner(owner)
+        updates = {f"extension_numbered_{owner.lower()}": "1" if enabled else "0"}
+        if owner == "Kurt":
+            updates["extension_numbered_catchup_kurt"] = (
+                syncer.now().astimezone(TZ).date().isoformat() if enabled and catchup else ""
+            )
+        db.set_settings(updates)
+        return RedirectResponse(f"extension-preview?owner={owner}#live-calendar", status_code=303)
 
     @app.post("/extension-live-settings")
     async def save_extension_live_settings(request: Request, calendar_enabled: bool = Form(False),

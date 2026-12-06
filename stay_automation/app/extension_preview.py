@@ -6,6 +6,7 @@ import httpx
 
 from .extension_followup import assess, assess_cached, conversation, followup_due_at, followup_text, next_us_thanksgiving, relative_weekdays
 from .extension_pricing import TZ, blocked
+from .extension_prompt import read_structured_reply
 from .hostaway import HostawayError
 
 LABELS = {
@@ -250,6 +251,34 @@ async def review_reservation(syncer, client, row):
         syncer, rid, client, thread, checkout, [], outlook=True,
         reservation_context=(row["listing_id"], arrival.isoformat(), raw["status"]), assessor=assess,
     ) if thread else {}
+    reply, stage, prompts = read_structured_reply(thread, checkout)
+    result = result or {}
+    evidence_id = result.get("guest_message_id")
+    if reply and (result.get("status") in (None, "unclear")
+                  or evidence_id not in thread
+                  or list(thread).index(evidence_id) <= list(thread).index(reply["id"])):
+        status = {"1": "requested", "2": "considering", "3": "declined"}[reply["choice"]]
+        result = {
+            "status": status,
+            "guest_message_id": reply["id"],
+            "host_followed_up": True,
+            "update_promised": reply["choice"] == "2",
+            "proposed_checkout": reply["end"].isoformat() if "end" in reply else None,
+        }
+        row["structured_reply"] = reply
+    row["numbered_prompt_stage"] = stage
+    row["numbered_prompt_times"] = prompts
+    row["checkout_assessment"] = result
+    if row.get("structured_reply"):
+        choice = reply["choice"]
+        if choice == "2":
+            row["extension_status_note"] = "Guest said “undecided”"
+        elif choice == "3":
+            row["extension_status_note"] = "Guest is not extending"
+        elif "end" not in reply:
+            row["extension_status_note"] = "Guest wants to extend · Awaiting new checkout date"
+    elif prompts and result.get("status") in (None, "unclear"):
+        row["extension_status_note"] = f"Checkout not confirmed · Scheduled checkout {checkout:%b %d, %Y}"
     status = result.get("status", "unclear")
     guest_id = result.get("guest_message_id")
     evidence = thread.get(guest_id) if type(guest_id) is int else None
@@ -319,6 +348,8 @@ async def review_reservation(syncer, client, row):
                     "to check out that day? Thank you!"
                 )
     if status == "declined":
+        if row.get("structured_reply"):
+            row["note"] = "Guest is not extending"
         row["next_action"] = (
             "Keep the booked checkout. Release any extension-only hold for nights the guest no longer needs. "
             "Keep the turnover nights blocked."
@@ -329,6 +360,8 @@ async def review_reservation(syncer, client, row):
             "Possible extension · Dates unknown" if status in ("considering", "requested", "confirmed")
             else LABELS["unclear"]
         )
+        if row.get("structured_reply", {}).get("choice") == "2":
+            row["note"] = "Guest said “undecided”"
         if row["short_stay"]:
             row["next_action"] = "Use the booked checkout when checking availability."
             if not contact_for_extension:

@@ -484,16 +484,19 @@ def test_daytime_refresh_preserves_staff_unblocks_until_nightly_run(syncer):
     assert [night for night, day in days.items() if "Updated outlook" in day["note"]] == [without_note]
 
 
-@pytest.mark.parametrize("recorded_checkout, previous_checkout", [
-    ("2026-12-10", None), (None, "2026-12-10"),
+@pytest.mark.parametrize("recorded_checkout, previous_checkout, anticipated_checkout", [
+    ("2026-12-10", None, None), (None, "2026-12-10", None),
+    ("2026-12-07", None, date(2026, 12, 9)),
 ])
-def test_shortened_stay_releases_obsolete_future_holds(syncer, recorded_checkout, previous_checkout):
+def test_shortened_stay_releases_obsolete_future_holds(syncer, recorded_checkout, previous_checkout, anticipated_checkout):
     syncer.db.execute(
         "INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES(101,'Kurt home','Kurt')"
     )
     syncer.db.set_setting("extension_live_calendar", "1")
     marker = "[Stay Automation hold 101/stay-17]"
     days = {
+        "2026-12-07": {"status": "available", "isAvailable": 1, "note": ""},
+        "2026-12-08": {"status": "available", "isAvailable": 1, "note": ""},
         "2026-12-10": {"status": "blocked", "isAvailable": 0, "note": marker},
         "2026-12-11": {"status": "blocked", "isAvailable": 0, "note": ""},
         "2026-12-12": {"status": "blocked", "isAvailable": 0, "note": "Staff hold"},
@@ -510,14 +513,26 @@ def test_shortened_stay_releases_obsolete_future_holds(syncer, recorded_checkout
             (night, recorded_marker, note, recorded_checkout),
         )
 
+    if anticipated_checkout:
+        days["2026-12-07"].update(status="blocked", isAvailable=0, note=marker)
+        syncer.db.execute(
+            "INSERT INTO extension_live_holds "
+            "(listing_id, night, reservation_id, marker, original_note, hold_label, checkout_date) "
+            "VALUES (101, '2026-12-07', 17, ?, '', 'Guest extension hold', ?)",
+            (marker, recorded_checkout),
+        )
+
     async def read(listing, first, last):
         return [days[first].copy()]
 
     async def write(listing, intervals):
         change, = intervals
         assert change["startDate"] == change["endDate"]
-        assert change["isAvailable"] == 1
-        days[change["startDate"]].update(status="available", isAvailable=1, note=change["note"])
+        day = days[change["startDate"]]
+        day["note"] = change["note"]
+        if "isAvailable" in change:
+            assert change["isAvailable"] == 1
+            day.update(status="available", isAvailable=1)
 
     manager = SimpleNamespace(db=syncer.db, hostaway=SimpleNamespace(
         pricing_calendar=read, apply_calendar_intervals=write,
@@ -525,9 +540,55 @@ def test_shortened_stay_releases_obsolete_future_holds(syncer, recorded_checkout
     row = {
         "id": 17, "arrival_date": "2026-11-26", "departure_date": "2026-12-07",
         "previous_departure_date": previous_checkout, "booked_turnover": [],
-        "extension_status": "unclear",
+        "extension_status": "considering" if anticipated_checkout else "unclear",
+        "hold_end": anticipated_checkout,
+        "note": "Estimated Dec 09, 2026 checkout",
     }
     run(update_holds(manager, 101, [row], date(2026, 12, 2), True, restore_holds=False))
+    if anticipated_checkout:
+        assert days["2026-12-07"]["isAvailable"] == 0
+        assert "Estimated Dec 09, 2026 checkout" in days["2026-12-07"]["note"]
     assert days["2026-12-10"] == {"status": "available", "isAvailable": 1, "note": "Previous note"}
     assert days["2026-12-11"] == {"status": "available", "isAvailable": 1, "note": ""}
     assert days["2026-12-12"] == {"status": "blocked", "isAvailable": 0, "note": "Staff hold"}
+
+
+def test_standalone_status_note_updates_without_changing_availability(syncer):
+    syncer.db.execute(
+        "INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES(101,'Kurt home','Kurt')"
+    )
+    syncer.db.set_setting("extension_live_calendar", "1")
+    checkout = "2026-12-10"
+    day = {"status": "available", "isAvailable": 1, "note": ""}
+
+    async def read(listing, first, last):
+        assert first == last == checkout
+        return [day.copy()]
+
+    async def write(listing, intervals):
+        change, = intervals
+        assert set(change) == {"startDate", "endDate", "note"}
+        day["note"] = change["note"]
+
+    manager = SimpleNamespace(db=syncer.db, hostaway=SimpleNamespace(
+        pricing_calendar=read, apply_calendar_intervals=write,
+    ))
+    row = {"id": 17, "departure_date": checkout, "booked_turnover": [],
+           "extension_status_note": "Guest said “undecided”"}
+    today = date(2026, 12, 6)
+    run(update_holds(manager, 101, [row], today, True, restore_holds=False))
+    assert day["note"].startswith("Guest said “undecided”")
+    row["extension_status_note"] = "Guest is not extending"
+    run(update_holds(manager, 101, [row], today, True, restore_holds=False))
+    assert day["note"].startswith("Guest is not extending")
+    assert day["isAvailable"] == 1
+
+    day["note"] = ""
+    run(update_holds(manager, 101, [row], today, True, restore_holds=False))
+    assert day["note"] == ""
+    run(update_holds(manager, 101, [row], today, True, restore_holds=True))
+    assert day["note"].startswith("Guest is not extending")
+
+    day["note"] = "Staff note"
+    run(update_holds(manager, 101, [row], today, True, restore_holds=True))
+    assert day == {"status": "available", "isAvailable": 1, "note": "Staff note"}
