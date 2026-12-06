@@ -298,4 +298,208 @@ async def review_reservation(syncer, client, row):
             or (status == "early_checkout" and (end is None or not arrival < end < checkout))
             or (end is not None and end <= checkout and status not in ("early_checkout", "declined"))):
         status = "unclear"
-    row["extension_stat
+    row["extension_status"] = status
+    row["note"] = LABELS.get(status, LABELS["unclear"])
+    if evidence and status != "unclear":
+        row["evidence"] = evidence[2].strip()
+        if timing and timing_id != guest_id:
+            row["timing_evidence"] = timing[2].strip()
+    if status in ("considering", "requested", "confirmed") and isinstance(window, dict):
+        try:
+            earliest = date.fromisoformat(window["earliest"])
+            latest = date.fromisoformat(window["latest"])
+        except (KeyError, TypeError, ValueError):
+            pass
+        else:
+            if checkout <= earliest <= latest:
+                row["checkout_window"] = f"{earliest:%b %d, %Y} to {latest:%b %d, %Y}"
+    if status == "early_checkout":
+        row["note"] = f"Guest reports an earlier checkout on {end:%b %d, %Y} · Booking change unverified"
+        row["next_action"] = "Verify the earlier checkout in Hostaway before releasing any booked nights."
+        if arrival <= now.date():
+            row["inquiry_action"] = row["next_action"]
+        return
+    extension_raised = status in ("considering", "requested", "confirmed")
+    if status in ("requested", "confirmed") or (status == "considering" and end is not None):
+        row["pricing_message_id"] = guest_id
+    contact_for_extension = not row["short_stay"] or (
+        extension_raised and result.get("contact_appropriate") is True
+    )
+    if arrival <= now.date():
+        row["inquiry_action"] = {
+            "declined": "Use the confirmed checkout and check availability after turnover.",
+            "confirmed": "Check the inquiry against the extension and turnover dates first.",
+            "requested": "Resolve the existing extension request before committing overlapping dates.",
+            "booked": "Verify the extension booking in Hostaway before responding.",
+        }.get(status, "Review the requested dates and current guest’s plans internally.")
+        if (status not in ("declined", "booked", "confirmed", "requested")
+                and (end is None or (row["short_stay"] and status == "considering"))
+                and contact_for_extension):
+            if result.get("host_followed_up") is True:
+                row["inquiry_followup_pending"] = True
+            if (result.get("inquiry_checkin_appropriate") is True
+                    and result.get("host_followed_up") is False and result.get("update_promised") is False):
+                row["inquiry_action"] = (
+                    "If the inquiry overlaps dates the current guest may need, confirm their plans before responding."
+                )
+                row["inquiry_message"] = (
+                    f"Hi, we’re checking availability for dates after your scheduled checkout on "
+                    f"{checkout:%B} {checkout.day}. Could you confirm whether you’re still planning "
+                    "to check out that day? Thank you!"
+                )
+    if status == "declined":
+        if row.get("structured_reply"):
+            row["note"] = "Guest is not extending"
+        row["next_action"] = (
+            "Keep the booked checkout. Release any extension-only hold for nights the guest no longer needs. "
+            "Keep the turnover nights blocked."
+        )
+        return
+    if status not in ("considering", "requested", "confirmed") or end is None:
+        row["note"] = (
+            "Possible extension · Dates unknown" if status in ("considering", "requested", "confirmed")
+            else LABELS["unclear"]
+        )
+        if row.get("structured_reply", {}).get("choice") == "2":
+            row["note"] = "Guest said “undecided”"
+        if row["short_stay"]:
+            row["next_action"] = "Use the booked checkout when checking availability."
+            if not contact_for_extension:
+                return
+        else:
+            preview_checkout_checkin(row, result, checkout, now)
+        if (status == "considering" and result.get("contact_appropriate") is True
+                and "followup" not in row and followup_due_at(result, thread, checkout) is not None):
+            row["followup"] = (
+                "Following up on the extra nights you mentioned. If you still need them, "
+                "could you share your expected checkout date so we can check availability?"
+            )
+        return
+
+    last = end - timedelta(days=1)
+    estimate = "Estimated " if result.get("approximate_date") is True else ""
+    row["hold_end"] = end
+    if minimum is not None and minimum >= checkout:
+        row["firm_hold_end"] = minimum + timedelta(days=1)
+    if status == "confirmed" and not minimum_only and result.get("approximate_date") is not True:
+        row["firm_hold_end"] = end
+    if minimum_only:
+        row["projected_turnover"] = []
+        if result.get("host_followed_up") is True:
+            row["inquiry_followup_pending"] = True
+        if (result.get("inquiry_checkin_appropriate") is True
+                and result.get("host_followed_up") is False and result.get("update_promised") is False):
+            row["inquiry_message"] = (
+                f"Thanks for letting us know you plan to stay through {last:%B} {last.day}. "
+                "We’re checking availability for later dates. Do you expect to need any nights beyond then? "
+                "An approximate checkout date is fine. Thank you!"
+            )
+        row["note"] = f"Guest plans to stay through at least {last:%b %d, %Y} · Final checkout unknown"
+        row["block_dates"] = f"{checkout:%b %d, %Y} through {last:%b %d, %Y} (minimum nights)"
+        row["next_action"] = (
+            "Hold at least the stated extension nights, subject to calendar availability. "
+            "Reassess turnover when the guest provides a final checkout date."
+        )
+        return
+    row["note"] += f" · {estimate}{end:%b %d, %Y} checkout"
+    row["block_dates"] = f"{checkout:%b %d, %Y} through {last:%b %d, %Y} (nights)"
+    row["projected_turnover"] = turnover_nights(arrival, end)
+    row["extended_turnover_dates"] = ", ".join(
+        day.strftime("%a, %b %d") for day in row["projected_turnover"]
+    ) or "None"
+    row["next_action"] = (
+        "Hold the proposed extension and subsequent turnover nights, subject to calendar availability. "
+        "Release extension-only nights when the guest’s plans indicate they’re unlikely to need them."
+    )
+    if result.get("contact_appropriate") is not True:
+        row["next_action"] += " Review checkout plans internally before contacting the guest."
+        return
+    alteration = thread.get(result.get("pending_alteration_message_id"))
+    if (alteration and not alteration[1] and result.get("approval_reminder_appropriate") is True
+            and result.get("host_followed_up") is False and result.get("update_promised") is False):
+        row["note"] = f"Alteration sent · Awaiting guest approval · {end:%b %d, %Y} checkout"
+        row["followup"] = (
+            f"Hi, just checking in on the alteration request we sent for a {end:%B} {end.day} checkout. "
+            "If those dates still work for you, could you approve the request when you have a chance? "
+            "If your plans have changed, just let us know. Thank you!"
+        )
+        row["followup_timing"] = "Draft for host review."
+        row["next_action"] += " Follow up on the outstanding alteration request."
+        return
+    if status == "requested":
+        row["next_action"] += " Confirm availability before agreeing to the request."
+        return
+    if status == "confirmed":
+        row["next_action"] += " Wait for the extension booking to appear in Hostaway."
+        return
+    if result.get("host_followed_up") is True:
+        row["next_action"] += " Wait for a reply to the host’s follow-up."
+        return
+    if result.get("update_promised") is True:
+        row["next_action"] += " Wait for the update the guest promised or the deadline agreed in the conversation."
+        return
+    due = followup_due_at(result, thread, checkout)
+    if due is None:
+        row["next_action"] += " Wait until the conversation gives a clear basis for a follow-up."
+        return
+
+    tracked = syncer.db.query(
+        "SELECT night FROM extension_rates WHERE reservation_id=? AND listing_id=? AND tracking=1 "
+        "AND night>=? AND night<? ORDER BY night",
+        (rid, row["listing_id"], checkout.isoformat(), end.isoformat()),
+    )
+    nights = [rate["night"] for rate in tracked]
+    held = len(nights) == (end - checkout).days
+    if held:
+        for offset in range(0, len(nights), 5):
+            window = nights[offset:offset + 5]
+            days = await syncer.hostaway.pricing_calendar(row["listing_id"], window[0], window[-1])
+            if sorted(day["date"] for day in days if blocked(day)) != window:
+                held = False
+                break
+
+    row["followup"] = followup_text(checkout, last)
+    stamp = due.astimezone(TZ).strftime("%b %d, %Y at %I:%M %p %Z")
+    row["followup_timing"] = (
+        f"Eligible since {stamp}." if now >= due else f"Earliest eligibility: {stamp}."
+    )
+    if not held:
+        row["followup_timing"] += " Conditional on verifying that these nights are held."
+    row["next_action"] += " Recheck the conversation and the hold before sending a follow-up."
+
+
+async def scan_kurt(syncer, state, *, turnover_only=False, include_ended_holds=False):
+    await scan_extensions(syncer, state, owner="Kurt", turnover_only=turnover_only,
+                          include_ended_holds=include_ended_holds)
+
+
+async def scan_extensions(syncer, state, *, owner, turnover_only=False, listing=0,
+                          include_ended_holds=False):
+    state.update(rows=[], running=True, completed=0, total=0)
+    try:
+        now = syncer.now()
+        rows = syncer.db.query("""
+            SELECT r.id, r.listing_id, r.guest_name, r.arrival_date, r.departure_date, p.name AS property,
+                   ? AS review_ended_hold
+            FROM reservations r JOIN properties p ON p.hostaway_listing_id=r.listing_id
+            WHERE r.active=1 AND p.active=1 AND p.owner_scope=?
+            AND (julianday(r.check_out_at) > julianday(?) OR (? AND EXISTS (
+                SELECT 1 FROM extension_live_holds h
+                WHERE h.reservation_id=r.id AND h.listing_id=r.listing_id AND h.night>=?
+            )))
+            AND (? = 0 OR r.listing_id = ?)
+            ORDER BY r.arrival_date, p.name, r.id
+        """, (include_ended_holds, owner, now.isoformat(), include_ended_holds,
+              now.astimezone(TZ).date().isoformat(), listing, listing))
+        state["total"] = len(rows)
+        async with httpx.AsyncClient(base_url="https://api.openai.com", timeout=30,
+                                     headers={"Authorization": f"Bearer {syncer.settings.extension_ai_api_key}"}) as client:
+            for row in rows:
+                try:
+                    await review_reservation(syncer, None if turnover_only else client, row)
+                except (HostawayError, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+                    row["error"] = "Could not evaluate this reservation."
+                state["rows"].append(row)
+                state["completed"] += 1
+    finally:
+        state.update(running=False, finished_at=syncer.now().astimezone(TZ).strftime("%b %d, %Y %I:%M %p %Z"))
