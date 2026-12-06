@@ -22,11 +22,12 @@
       <nav aria-label="Main navigation">
         <a href=".{{ owner_query }}" {{ 'aria-current=page' if active == 'status' }}>Today</a>
         <a href="properties{{ owner_query }}" {{ 'aria-current=page' if active == 'properties' }}>Properties</a>
-        <details class="menu {{ 'on' if active in ['extension-preview', 'turnover-rules', 'extension-pricing', 'monday-special', 'thursday-special'] }}">
+        <details class="menu {{ 'on' if active in ['extension-preview', 'turnover-rules', 'extension-pricing', 'monthly-discount-savings', 'monday-special', 'thursday-special'] }}">
           <summary>Bookings</summary>
           <div class="menu-panel">
             <a href="extension-preview{{ owner_query }}" {{ 'aria-current=page' if active == 'extension-preview' }}>Who’s extending?</a>
             <a href="extension-pricing{{ owner_query }}" {{ 'aria-current=page' if active == 'extension-pricing' }}>Extension pricing</a>
+            <a href="monthly-discount-savings{{ owner_query }}" {{ 'aria-current=page' if active == 'monthly-discount-savings' }}>Monthly discount savings</a>
             <a href="turnover-rules{{ owner_query }}" {{ 'aria-current=page' if active == 'turnover-rules' }}>Turnover rules</a>
             <div class="menu-label">Weekly specials</div>
             <a href="monday-special{{ owner_query }}" {{ 'aria-current=page' if active == 'monday-special' }}>Monday Special</a>

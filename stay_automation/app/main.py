@@ -22,6 +22,7 @@ from .holiday_calendar import reconcile_holidays
 from .listing_disclosure import rollout_disclosure
 from .locks import LockManager
 from .monthly_discount import reconcile_monthly_discount
+from .monthly_discount_savings import update_monthly_discount_savings
 from .property_sheet import PropertySheet
 from .sync import Syncer
 from .web import create_app
@@ -125,6 +126,13 @@ def build():
         await run_logged("monthly_discount", reconcile, db)
         await every(1, "monthly_discount", reconcile, db)
 
+    async def savings_ledger() -> None:
+        async def update():
+            await update_monthly_discount_savings(syncer)
+
+        await run_logged("monthly_discount_savings", update, db)
+        await every(5, "monthly_discount_savings", update, db)
+
     async def listing_disclosures() -> None:
         if not settings.is_addon:
             return
@@ -159,6 +167,7 @@ def build():
         await run_logged("startup", startup, db)
         await asyncio.gather(
             monthly_discounts(),
+            savings_ledger(),
             nightly_calendar_holds(),
             listing_disclosures(),
             every(settings.sync_minutes, "sync", sync_with_alerts, db),

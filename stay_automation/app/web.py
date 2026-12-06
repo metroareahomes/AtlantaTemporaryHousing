@@ -970,6 +970,16 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
                    (syncer.now().astimezone(timezone.utc).isoformat(timespec='seconds'), delivery_id))
         return _done('staff', 'Email retry queued')
 
+    @app.get("/monthly-discount-savings", response_class=HTMLResponse)
+    async def monthly_discount_savings(request: Request, owner: str = "Kurt"):
+        owner = owner if owner in EXTENSION_OWNERS else "Kurt"
+        rows = db.query(
+            "SELECT * FROM monthly_discount_savings WHERE owner=? "
+            "AND reason NOT IN ('Other booking channel', 'Below the monthly threshold') "
+            "ORDER BY alteration_date DESC, event_id DESC", (owner,))
+        return page(request, "monthly_discount_savings.html", owner=owner, rows=rows,
+                    total_cents=sum(row["savings_cents"] or 0 for row in rows))
+
     @app.get("/events", response_class=HTMLResponse)
     async def events(request: Request, q: str = "", level: str = "", kind: str = "",
                      property_id: str = ""):
