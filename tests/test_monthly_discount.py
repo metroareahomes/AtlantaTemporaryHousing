@@ -62,11 +62,20 @@ def test_short_stay_remains_ineligible_through_extension_and_restores_at_checkou
     assert hostaway.events == []
     syncer.time = syncer.time.replace(hour=15)
     asyncio.run(reconcile_monthly_discount(syncer))
+    syncer.time = datetime(2030, 1, 22, 12, 4, tzinfo=TZ)
+    asyncio.run(reconcile_monthly_discount(syncer))
+    assert hostaway.events == [1, "export"]
     hostaway.stays[0].update(status="modified", departureDate="2030-02-10")
     syncer.time = datetime(2030, 2, 10, 9, 59, tzinfo=TZ)
     asyncio.run(reconcile_monthly_discount(syncer))
     assert hostaway.events == [1, "export"]
     syncer.time = syncer.time.replace(hour=10, minute=0)
+    asyncio.run(reconcile_monthly_discount(syncer))
+    assert hostaway.events == [1, "export"]
+    syncer.time = datetime(2030, 2, 11, 10, 59, tzinfo=TZ)
+    asyncio.run(reconcile_monthly_discount(syncer))
+    assert hostaway.events == [1, "export"]
+    syncer.time = syncer.time.replace(hour=11, minute=0)
     asyncio.run(reconcile_monthly_discount(syncer))
     assert hostaway.events == [1, "export", .90, "export"]
 
@@ -247,7 +256,7 @@ def test_checkout_restores_tracked_discount_when_hostaway_returns_null():
     asyncio.run(reconcile_monthly_discount(syncer))
 
     syncer.hostaway.rate = None
-    syncer.time = datetime(2030, 1, 22, 10, tzinfo=TZ)
+    syncer.time = datetime(2030, 1, 23, 11, tzinfo=TZ)
     asyncio.run(reconcile_monthly_discount(syncer))
     asyncio.run(reconcile_monthly_discount(syncer))
 

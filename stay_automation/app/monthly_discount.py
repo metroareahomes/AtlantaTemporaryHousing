@@ -11,6 +11,7 @@ from .reservations import normalize
 LISTING_ID = 232764
 ENABLED_RATE = 0.90
 PAUSED_RATE = 1.0
+RESTORE_DELAY = timedelta(hours=25)
 STATE_KEY = "bentley_monthly_discount_state"
 STATE_PREFIX = "monthly_discount_state:"
 REPAIR_SCOPE_KEY = "monthly_discount_bulk_copy_repair_scope"
@@ -109,8 +110,9 @@ async def reconcile_monthly_discount(syncer):
     now = syncer.now()
     active = {}
     incomplete = set()
+    recently_checked_out = set()
     if enabled:
-        since = (now.date() - timedelta(days=1)).isoformat()
+        since = (now.date() - timedelta(days=2)).isoformat()
         if portfolio:
             reservations = await syncer.hostaway.reservations(since, arriving_by=now.date().isoformat())
         else:
@@ -128,13 +130,17 @@ async def reconcile_monthly_discount(syncer):
             except (KeyError, TypeError, ValueError):
                 incomplete.add(int(listing))
                 continue
-            if datetime.fromisoformat(stay["check_in_at"]) <= now < datetime.fromisoformat(stay["check_out_at"]):
+            checkout = datetime.fromisoformat(stay["check_out_at"])
+            if checkout <= now and now.timestamp() - checkout.timestamp() < RESTORE_DELAY.total_seconds():
+                recently_checked_out.add(int(listing))
+            if datetime.fromisoformat(stay["check_in_at"]) <= now < checkout:
                 active.setdefault(int(listing), []).append((raw, stay["id"]))
 
     for listing_id in sorted((active.keys() | managed.keys() | repair_pending) - incomplete):
         try:
             await reconcile_listing(syncer, listing_id, active.get(listing_id, []),
-                                    managed.get(listing_id, ""), repair=listing_id in repair_pending)
+                                    managed.get(listing_id, ""), repair=listing_id in repair_pending,
+                                    wait_to_restore=listing_id in recently_checked_out)
         except Exception as exc:
             reason = type(exc).__name__
             if isinstance(exc, HostawayError):
@@ -151,7 +157,7 @@ async def reconcile_monthly_discount(syncer):
                 raise
 
 
-async def reconcile_listing(syncer, listing_id, stays, state, *, repair=False):
+async def reconcile_listing(syncer, listing_id, stays, state, *, repair=False, wait_to_restore=False):
     db = syncer.db
     hostaway = syncer.hostaway
     should_pause = False
@@ -169,7 +175,7 @@ async def reconcile_listing(syncer, listing_id, stays, state, *, repair=False):
             should_pause = True
             break
 
-    if not should_pause and (unknown or (not state and not repair)):
+    if not should_pause and (wait_to_restore or unknown or (not state and not repair)):
         return
     if should_pause and state == "paused" and not repair:
         return
