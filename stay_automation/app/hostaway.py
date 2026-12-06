@@ -9,6 +9,7 @@ import httpx
 
 BASE_URL = "https://api.hostaway.com/v1"
 PAGE_SIZE = 100
+EXTENSION_QUESTION_CHANNELS = ("sms", "email")
 
 log = logging.getLogger(__name__)
 
@@ -19,6 +20,17 @@ def has_ntc(note: Any) -> bool:
 
 class HostawayError(Exception):
     pass
+
+
+async def send_extension_question(hostaway, conversation_id: int, body: str) -> None:
+    errors = []
+    for channel in EXTENSION_QUESTION_CHANNELS:
+        try:
+            await hostaway.send_extension_message(conversation_id, body, communication_type=channel)
+        except (HostawayError, httpx.HTTPError) as exc:
+            errors.append(exc)
+    if errors:
+        raise errors[0]
 
 
 class HostawayClient:
@@ -331,7 +343,7 @@ class HostawayClient:
                             json={"body": body, "communicationType": communication_type}, retry_transient=False)
 
     async def send_extension_checkin(self, reservation_id: int, body: str) -> None:
-        await self.send_extension_message(await self.extension_conversation(reservation_id), body)
+        await send_extension_question(self, await self.extension_conversation(reservation_id), body)
 
     async def unified_webhooks(self) -> list[dict[str, Any]]:
         body = await self._request("GET", "/webhooks/unifiedWebhooks")

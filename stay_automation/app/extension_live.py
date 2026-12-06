@@ -8,7 +8,7 @@ from httpx import HTTPError
 from .extension_preview import scan_extensions, scan_kurt, turnover_nights
 from .extension_pricing import TZ, blocked, queue_extension_message, read_settings
 from .extension_prompt import date_prompt, numbered_prompt
-from .hostaway import HostawayError
+from .hostaway import EXTENSION_QUESTION_CHANNELS, HostawayError
 
 
 def owner_setting(key, owner):
@@ -547,7 +547,7 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
             return True
         kind, body = "initial", numbered_prompt(row["property"], checkout)
     conversation_id = await syncer.hostaway.extension_conversation(rid, listing)
-    for channel in ("channel", "sms"):
+    for channel in EXTENSION_QUESTION_CHANNELS:
         claim = db.one(
             "INSERT OR IGNORE INTO extension_prompt_deliveries VALUES (?,?,?,?) RETURNING reservation_id",
             (rid, checkout.isoformat(), kind, channel),

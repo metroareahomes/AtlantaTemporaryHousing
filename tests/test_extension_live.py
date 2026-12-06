@@ -73,8 +73,8 @@ def test_live_inquiry_is_scoped_and_sends_once(syncer, monkeypatch):
     async def prepare(*args):
         return {"id": 17, "departure_date": "2026-12-01"}, 31, 32, "Could you confirm your checkout date?", False
 
-    async def send(thread, body):
-        sent.append((thread, body))
+    async def send(thread, body, *, communication_type="channel"):
+        sent.append((thread, communication_type, body))
 
     monkeypatch.setattr(extension_inquiry, "prepare_inquiry", prepare)
     monkeypatch.delenv("ALL_PROXY", raising=False)
@@ -87,11 +87,15 @@ def test_live_inquiry_is_scoped_and_sends_once(syncer, monkeypatch):
     run(extension_inquiry.run_inquiries(syncer))
     extension_inquiry.queue_inquiry(syncer, raw, 23)
     run(extension_inquiry.run_inquiries(syncer))
-    assert sent == [(31, "Could you confirm your checkout date?"), (32, extension_inquiry.WAITING_FOR_GUEST)]
+    assert sent == [
+        (31, "sms", "Could you confirm your checkout date?"),
+        (31, "email", "Could you confirm your checkout date?"),
+        (32, "channel", extension_inquiry.WAITING_FOR_GUEST),
+    ]
 
 
 @pytest.mark.parametrize(("source", "age", "already_replied", "already_asked", "expected_routes"), [
-    ("website", 0, False, False, [(17, "channel"), (23, "email")]),
+    ("website", 0, False, False, [(17, "sms"), (17, "email"), (23, "email")]),
     ("website", 0, False, True, [(23, "email")]),
     ("website", 0, True, False, []),
     ("website", 11, False, False, []),

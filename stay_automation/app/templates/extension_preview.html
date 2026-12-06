@@ -50,7 +50,7 @@ Apply extension and turnover holds to {{ extension_owner }}’s calendars</label
 </form>
 <form action="extension-numbered-settings?owner={{ extension_owner }}" method="post">
 <p><label><input type="checkbox" name="enabled" {% if numbered_prompt_enabled %}checked{% endif %}>
-Send the extension question by Hostaway message and SMS to eligible {{ extension_owner }} guests after 10 a.m.</label></p>
+Send the extension question by SMS and email through Hostaway to eligible {{ extension_owner }} guests after 10 a.m.</label></p>
 {% if extension_owner == "Kurt" %}
 <p><label><input type="checkbox" name="catchup" {% if numbered_catchup_today %}checked{% endif %}>
 Include qualifying current stays today</label></p>
