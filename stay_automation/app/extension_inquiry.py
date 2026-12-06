@@ -8,7 +8,7 @@ from .extension_followup import conversation
 from .extension_live import apply_hold_rules, hold_settings, live_property, selected_properties
 from .extension_pricing import OWNERS
 from .extension_preview import WAITING_FOR_GUEST, review_reservation, simulate_inquiry
-from .hostaway import HostawayError
+from .hostaway import HostawayError, send_extension_question
 
 
 INQUIRY_STATUSES = frozenset({"inquiry", "pending", "unconfirmed"})
@@ -196,7 +196,7 @@ async def run_inquiries(syncer):
                     continue
             try:
                 if message:
-                    await syncer.hostaway.send_extension_message(guest_thread, message)
+                    await send_extension_question(syncer.hostaway, guest_thread, message)
                 if enabled(syncer, listing):
                     if website:
                         await syncer.hostaway.send_extension_message(inquiry_thread, WEBSITE_ACKNOWLEDGMENT,
