@@ -170,6 +170,16 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_at ON events(at);
 
+CREATE TABLE IF NOT EXISTS monthly_discount_savings (
+    reservation_id INTEGER PRIMARY KEY,
+    event_id INTEGER NOT NULL,
+    owner TEXT NOT NULL,
+    guest TEXT NOT NULL,
+    alteration_date TEXT,
+    savings_cents INTEGER,
+    reason TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT

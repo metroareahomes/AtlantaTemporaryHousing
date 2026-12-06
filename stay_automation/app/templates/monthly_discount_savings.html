@@ -1,0 +1,31 @@
+{% extends "base.html" %}{% set active = 'monthly-discount-savings' %}
+{% block body %}
+<div class="page-head"><h1>Monthly discount savings</h1></div>
+<nav class="toolbar" aria-label="Portfolio">
+  {% for item in extension_owners %}
+  <a class="chip {{ 'on' if item == owner }}" href="monthly-discount-savings?owner={{ item }}"
+     {% if item == owner %}aria-current="page"{% endif %}>{{ item }}</a>
+  {% endfor %}
+</nav>
+<p>Since November 29, 2026. Estimates are based on 10% of the full revised Airbnb accommodation rent when a reservation reaches 28 nights and the host-funded discount is paused.</p>
+{% if rows | selectattr('savings_cents', 'ne', none) | list %}
+<p><strong>{{ owner }} estimated savings {{ '$%0.2f'|format(total_cents / 100) }}</strong></p>
+{% else %}
+<p>No savings amounts have been verified for {{ owner }} yet.</p>
+{% endif %}
+<div class="scroll">
+<table>
+  <thead><tr><th scope="col">Alteration date</th><th scope="col">Reservation</th><th scope="col">Guest</th><th scope="col">Estimated savings</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.alteration_date or 'Unavailable' }}</td>
+      <td><a href="https://dashboard.hostaway.com/reservations/{{ row.reservation_id }}">{{ row.reservation_id }}</a></td>
+      <td>{{ row.guest }}</td>
+      <td>{% if row.savings_cents is not none %}{{ '$%0.2f'|format(row.savings_cents / 100) }}{% else %}{{ row.reason }}{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}
