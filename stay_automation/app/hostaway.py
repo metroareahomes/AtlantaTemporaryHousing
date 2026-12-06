@@ -224,12 +224,13 @@ class HostawayClient:
             params["includeResources"] = 0
         return await self._paged("/reservations", params)
 
-    async def monthly_discount_multiplier(self, listing_id: int) -> float:
+    async def monthly_discount_multiplier(self, listing_id: int) -> float | None:
         body = await self._request("GET", f"/listings/{listing_id}")
         listing = body.get("result") or {}
-        if str(listing.get("id")) != str(listing_id) or listing.get("monthlyDiscount") is None:
+        if str(listing.get("id")) != str(listing_id) or "monthlyDiscount" not in listing:
             raise HostawayError("Could not verify the listing's monthly discount")
-        return float(listing["monthlyDiscount"])
+        discount = listing["monthlyDiscount"]
+        return None if discount is None else float(discount)
 
     async def set_monthly_discount_multiplier(self, listing_id: int, multiplier: float) -> None:
         await self._request("PUT", f"/listings/{listing_id}", json={"monthlyDiscount": multiplier},

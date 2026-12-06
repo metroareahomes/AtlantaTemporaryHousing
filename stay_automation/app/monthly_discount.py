@@ -186,6 +186,12 @@ async def reconcile_listing(syncer, listing_id, stays, state, *, repair=False):
 
     wanted = PAUSED_RATE if should_pause else ENABLED_RATE
     current = await hostaway.monthly_discount_multiplier(listing_id)
+    if current is None:
+        # An unset discount is safe to reconcile only when the automation
+        # already owns the listing's discount transition.
+        if state not in {"pausing", "paused", "restoring"}:
+            raise HostawayError("Could not verify the listing's monthly discount")
+        current = PAUSED_RATE
     repair_key = f"{REPAIR_PREFIX}{listing_id}"
     if (not state and not repair and current != ENABLED_RATE) or current not in {ENABLED_RATE, PAUSED_RATE}:
         warning = f"monthly_discount_unexpected_rate:{listing_id}"
@@ -207,7 +213,8 @@ async def reconcile_listing(syncer, listing_id, stays, state, *, repair=False):
     db.set_setting(state_key, "pausing" if should_pause else "restoring")
     if current != wanted:
         await hostaway.set_monthly_discount_multiplier(listing_id, wanted)
-        if await hostaway.monthly_discount_multiplier(listing_id) != wanted:
+        saved = await hostaway.monthly_discount_multiplier(listing_id)
+        if saved != wanted and not (should_pause and saved is None):
             raise ValueError("Hostaway did not save the requested discount")
     if export_airbnb:
         await hostaway.export_listing_to_airbnb(listing_id)

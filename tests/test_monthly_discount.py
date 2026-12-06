@@ -239,3 +239,40 @@ def test_bulk_copy_repair_registers_existing_zero_and_restores_only_verified_lis
     hostaway.rates[42] = 1
     asyncio.run(reconcile_monthly_discount(syncer))
     assert hostaway.rates[42] == 1  # The one-time repair does not overwrite a later edit.
+
+
+def test_checkout_restores_tracked_discount_when_hostaway_returns_null():
+    syncer = pilot()
+    syncer.time = syncer.time.replace(hour=15)
+    asyncio.run(reconcile_monthly_discount(syncer))
+
+    syncer.hostaway.rate = None
+    syncer.time = datetime(2030, 1, 22, 10, tzinfo=TZ)
+    asyncio.run(reconcile_monthly_discount(syncer))
+    asyncio.run(reconcile_monthly_discount(syncer))
+
+    assert syncer.hostaway.events == [1, "export", .90, "export"]
+
+
+@pytest.mark.parametrize("discount_fields", [{"monthlyDiscount": None}, {}])
+def test_client_distinguishes_null_discount_from_missing_field(discount_fields):
+    import httpx
+
+    from app.hostaway import HostawayClient, HostawayError
+
+    def respond(request):
+        return httpx.Response(200, json={"status": "success", "result": {
+            "id": str(LISTING_ID), **discount_fields,
+        }})
+
+    async def run():
+        async with httpx.AsyncClient(base_url="https://api.hostaway.com/v1",
+                                     transport=httpx.MockTransport(respond)) as http:
+            client = HostawayClient("account", "secret", load_token=lambda: "token", http=http)
+            if discount_fields:
+                assert await client.monthly_discount_multiplier(LISTING_ID) is None
+            else:
+                with pytest.raises(HostawayError, match="Could not verify"):
+                    await client.monthly_discount_multiplier(LISTING_ID)
+
+    asyncio.run(run())
