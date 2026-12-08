@@ -7,7 +7,7 @@ from httpx import HTTPError
 
 from .extension_preview import scan_extensions, scan_kurt, turnover_nights
 from .extension_pricing import TZ, blocked, queue_extension_message, read_settings
-from .extension_prompt import date_prompt, numbered_prompt
+from .extension_prompt import date_prompt, hold_checkin_prompt, numbered_prompt
 from .hostaway import EXTENSION_QUESTION_CHANNELS, HostawayError
 
 
@@ -500,6 +500,23 @@ async def run_extension_live(syncer, *, calendar_only=False, owner="Kurt", resto
         return await _review_live(syncer, calendar_only, owner, restore_holds)
 
 
+async def has_verified_guest_hold(syncer, listing, reservation, checkout):
+    records = syncer.db.query(
+        "SELECT * FROM extension_live_holds WHERE listing_id=? AND reservation_id=? "
+        "AND night>=? AND hold_label='Guest extension hold' ORDER BY night",
+        (listing, reservation, checkout.isoformat()),
+    )
+    for record in records:
+        night = record["night"]
+        days = await syncer.hostaway.pricing_calendar(listing, night, night)
+        if len(days) == 1:
+            day = days[0]
+            marker = f"[Stay Automation hold {listing}/{night}]"
+            if unreserved(day) and blocked(day) and owns_hold(day, record, marker, listing):
+                return True
+    return False
+
+
 async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
     """Send one logical prompt through the two authorized Hostaway gateways."""
     db = syncer.db
@@ -512,7 +529,10 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
     assessment = row.get("checkout_assessment") or {}
     reply = row.get("structured_reply")
     prompts = row.get("numbered_prompt_times", [])
-    if reply and reply["choice"] == "1" and "end" not in reply:
+    if (local_now.date() == checkout - timedelta(days=10) and local_now.time() >= time(10)
+            and await has_verified_guest_hold(syncer, listing, rid, checkout)):
+        kind, body = "hold_checkin", hold_checkin_prompt(row.get("property_address"), checkout)
+    elif reply and reply["choice"] == "1" and "end" not in reply:
         if row["numbered_prompt_stage"] != "number":
             return True
         kind, body = "date", date_prompt(checkout)
@@ -527,6 +547,12 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
         if (local_now.date() < checkout - timedelta(days=10)
                 or local_now < last_prompt + timedelta(hours=48)
                 or len({stamp.date() for stamp in prompts}) > 1):
+            return True
+        if db.one(
+            "SELECT 1 FROM extension_prompt_deliveries WHERE reservation_id=? AND checkout=? "
+            "AND prompt='hold_checkin'",
+            (rid, checkout.isoformat()),
+        ):
             return True
         kind, body = "reminder", numbered_prompt(row.get("property_address"), checkout)
     else:

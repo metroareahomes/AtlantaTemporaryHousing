@@ -7,11 +7,25 @@ PROMPT_INSTRUCTION = "Please reply with just one number so we can record your an
 DATE_INSTRUCTION = "Please reply with EXTEND followed by your requested checkout date"
 
 
-def numbered_prompt(property_address, checkout, *, undecided_followup=False):
+def rental_home(property_address):
     street = re.split(r"[,\n]", (property_address or "").strip(), maxsplit=1)[0]
     street = re.sub(r"^\d+[A-Za-z]?(?:[-–]\d+[A-Za-z]?)?(?:\s+\d+/\d+)?(?:\s+|$)", "", street)
     street = re.split(r"\s+(?:apt\.?\s|unit\s|suite\s|#)", street, maxsplit=1, flags=re.IGNORECASE)[0].strip()
-    home = f"the home on {street}" if street else "your rental home"
+    return f"the home on {street}" if street else "your rental home"
+
+
+def hold_checkin_prompt(property_address, checkout):
+    return (
+        f"Hi! We’re checking in about your upcoming checkout on {checkout:%B %d} "
+        f"and the extra nights we’re holding for you at {rental_home(property_address)}. "
+        "Do you still need all the nights we’re holding, need more time, or expect to leave earlier "
+        "than you originally planned? Please reply with the date you expect to check out so we can "
+        "check availability if you need more time and reopen any nights you won’t need. Thank you!"
+    )
+
+
+def numbered_prompt(property_address, checkout, *, undecided_followup=False):
+    home = rental_home(property_address)
     if undecided_followup:
         question = (
             f"Hi! When we last checked in, you were still deciding whether you might need to stay "
