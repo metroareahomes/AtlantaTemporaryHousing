@@ -519,7 +519,7 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
     elif reply and reply["choice"] == "2":
         if local_now < reply["at"] + timedelta(hours=48) or len(prompts) > 2:
             return True
-        kind, body = "undecided", numbered_prompt(row["property"], checkout)
+        kind, body = "undecided", numbered_prompt(row["property"], checkout, undecided_followup=True)
     elif reply or assessment.get("status") not in (None, "unclear"):
         return bool(prompts)
     elif prompts:

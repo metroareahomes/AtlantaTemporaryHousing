@@ -22,3 +22,24 @@ def test_automated_message_and_date_alone_do_not_displace_the_open_prompt():
     assert "end" not in reply
     reply, _, _ = read_structured_reply(thread, checkout)
     assert reply["end"] == date(2026, 12, 18)
+
+
+def test_undecided_followup_keeps_the_numbered_reply_open():
+    checkout = date(2027, 1, 3)
+    start = datetime(2026, 12, 6, tzinfo=timezone.utc)
+    initial = numbered_prompt("CC2", checkout)
+    followup = numbered_prompt("CC2", checkout, undecided_followup=True)
+    assert "still deciding whether" in followup
+    assert "latest date" in followup
+    assert "latest date" not in initial
+
+    thread = {
+        1: (start, False, initial),
+        2: (start + timedelta(minutes=5), True, "2"),
+        3: (start + timedelta(days=2, minutes=5), False, followup),
+        4: (start + timedelta(days=2, minutes=10), True, "1"),
+    }
+    reply, stage, prompts = read_structured_reply(thread, checkout)
+    assert reply["choice"] == "1"
+    assert stage == "number"
+    assert len(prompts) == 2

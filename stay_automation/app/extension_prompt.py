@@ -7,14 +7,31 @@ PROMPT_INSTRUCTION = "Please reply with just one number so we can record your an
 DATE_INSTRUCTION = "Please reply with EXTEND followed by your requested checkout date"
 
 
-def numbered_prompt(property_name, checkout):
+def numbered_prompt(property_name, checkout, *, undecided_followup=False):
+    if undecided_followup:
+        question = (
+            f"Hi! When we last checked in, you were still deciding whether you might need to stay "
+            f"longer at our {property_name} home. You’re scheduled to check out on {checkout:%B %d}. "
+            "Has anything changed since we last asked?"
+        )
+        planning_note = (
+            "\n\nIf you’re still unsure, you can reply 2 and then send a separate message with the "
+            "latest date you might need to check out. An estimate is fine. That gives us a date "
+            "to work with so we can try to hold the extra nights for you."
+        )
+    else:
+        question = (
+            f"Hi! You’re scheduled to check out of our {property_name} home on {checkout:%B %d}. "
+            "Do you think you’ll need to stay longer?"
+        )
+        planning_note = ""
     return (
-        f"Hi! You’re scheduled to check out of our {property_name} home on {checkout:%B %d}. "
-        "Do you think you’ll need to stay longer?\n\n"
+        f"{question}\n\n"
         f"This is an automated message. {PROMPT_INSTRUCTION}\n\n"
         "1 — Yes, I want to stay longer.\n"
         "2 — I’m still deciding.\n"
         "3 — I’ll check out as scheduled."
+        f"{planning_note}"
     )
 
 
