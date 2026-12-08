@@ -16,15 +16,16 @@ def rental_home(property_address):
 
 def hold_checkin_prompt(property_address, checkout):
     return (
-        f"Hi! We’re checking in about your upcoming checkout on {checkout:%B %d} "
-        f"and the extra nights we’re holding for you at {rental_home(property_address)}. "
+        f"Hi! We just wanted to check in one last time before the end of your stay at "
+        f"{rental_home(property_address)}. Your scheduled checkout is {checkout:%B %d}, "
+        "and we’re holding extra nights for you. "
         "Do you still need all the nights we’re holding, need more time, or expect to leave earlier "
         "than you originally planned? Please reply with the date you expect to check out so we can "
         "check availability if you need more time and reopen any nights you won’t need. Thank you!"
     )
 
 
-def numbered_prompt(property_address, checkout, *, undecided_followup=False):
+def numbered_prompt(property_address, checkout, *, undecided_followup=False, final_checkin=False):
     home = rental_home(property_address)
     if undecided_followup:
         question = (
@@ -38,8 +39,11 @@ def numbered_prompt(property_address, checkout, *, undecided_followup=False):
             "to work with so we can try to hold the extra nights for you."
         )
     else:
+        greeting = "Hi! "
+        if final_checkin:
+            greeting += "We just wanted to check in one last time before the end of your stay. "
         question = (
-            f"Hi! You’re scheduled to check out of {home} on {checkout:%B %d}. "
+            f"{greeting}You’re scheduled to check out of {home} on {checkout:%B %d}. "
             "Do you think you’ll need to stay longer?"
         )
         planning_note = ""

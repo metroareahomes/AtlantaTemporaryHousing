@@ -41,7 +41,7 @@ def preview_checkout_checkin(row, result, checkout, now):
     if result.get("checkout_checkin_appropriate") is True and result.get("update_promised") is not True:
         row["next_action"] = "Confirm the guest’s checkout plans before releasing any extension hold."
         row["followup"] = (
-            f"Hi, we wanted to check in one last time before we make the house available for other bookings. "
+            "Hi! We just wanted to check in one last time before the end of your stay. "
             f"Is {checkout:%B} {checkout.day} still your planned checkout date? Thank you!"
         )
         row["checkout_checkin_due"] = deadline
@@ -299,6 +299,8 @@ async def review_reservation(syncer, client, row):
             or (end is not None and end <= checkout and status not in ("early_checkout", "declined"))):
         status = "unclear"
     row["extension_status"] = status
+    if status in ("requested", "confirmed", "booked", "declined", "early_checkout"):
+        row["definitive_reply_at"] = evidence[0]
     row["note"] = LABELS.get(status, LABELS["unclear"])
     if evidence and status != "unclear":
         row["evidence"] = evidence[2].strip()
