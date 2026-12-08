@@ -27,8 +27,13 @@ def test_automated_message_and_date_alone_do_not_displace_the_open_prompt():
 def test_undecided_followup_keeps_the_numbered_reply_open():
     checkout = date(2027, 1, 3)
     start = datetime(2026, 12, 6, tzinfo=timezone.utc)
-    initial = numbered_prompt("CC2", checkout)
-    followup = numbered_prompt("CC2", checkout, undecided_followup=True)
+    initial = numbered_prompt("123 Maple Lane Apt 4, Woodstock, GA", checkout)
+    followup = numbered_prompt("123 Maple Lane Apt 4, Woodstock, GA", checkout, undecided_followup=True)
+    assert "the home on Maple Lane" in initial
+    assert "the home on Maple Lane" in followup
+    assert "123" not in followup
+    assert "Apt 4" not in followup
+    assert "your rental home" in numbered_prompt(None, checkout)
     assert "still deciding whether" in followup
     assert "latest date" in followup
     assert "latest date" not in initial

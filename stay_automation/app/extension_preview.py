@@ -480,7 +480,7 @@ async def scan_extensions(syncer, state, *, owner, turnover_only=False, listing=
         now = syncer.now()
         rows = syncer.db.query("""
             SELECT r.id, r.listing_id, r.guest_name, r.arrival_date, r.departure_date, p.name AS property,
-                   ? AS review_ended_hold
+                   p.address AS property_address, ? AS review_ended_hold
             FROM reservations r JOIN properties p ON p.hostaway_listing_id=r.listing_id
             WHERE r.active=1 AND p.active=1 AND p.owner_scope=?
             AND (julianday(r.check_out_at) > julianday(?) OR (? AND EXISTS (

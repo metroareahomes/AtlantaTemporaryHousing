@@ -7,11 +7,15 @@ PROMPT_INSTRUCTION = "Please reply with just one number so we can record your an
 DATE_INSTRUCTION = "Please reply with EXTEND followed by your requested checkout date"
 
 
-def numbered_prompt(property_name, checkout, *, undecided_followup=False):
+def numbered_prompt(property_address, checkout, *, undecided_followup=False):
+    street = re.split(r"[,\n]", (property_address or "").strip(), maxsplit=1)[0]
+    street = re.sub(r"^\d+[A-Za-z]?(?:[-–]\d+[A-Za-z]?)?(?:\s+\d+/\d+)?(?:\s+|$)", "", street)
+    street = re.split(r"\s+(?:apt\.?\s|unit\s|suite\s|#)", street, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+    home = f"the home on {street}" if street else "your rental home"
     if undecided_followup:
         question = (
             f"Hi! When we last checked in, you were still deciding whether you might need to stay "
-            f"longer at our {property_name} home. You’re scheduled to check out on {checkout:%B %d}. "
+            f"longer at {home}. You’re scheduled to check out on {checkout:%B %d}. "
             "Has anything changed since we last asked?"
         )
         planning_note = (
@@ -21,7 +25,7 @@ def numbered_prompt(property_name, checkout, *, undecided_followup=False):
         )
     else:
         question = (
-            f"Hi! You’re scheduled to check out of our {property_name} home on {checkout:%B %d}. "
+            f"Hi! You’re scheduled to check out of {home} on {checkout:%B %d}. "
             "Do you think you’ll need to stay longer?"
         )
         planning_note = ""
