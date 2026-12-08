@@ -519,7 +519,7 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
     elif reply and reply["choice"] == "2":
         if local_now < reply["at"] + timedelta(hours=48) or len(prompts) > 2:
             return True
-        kind, body = "undecided", numbered_prompt(row["property"], checkout, undecided_followup=True)
+        kind, body = "undecided", numbered_prompt(row.get("property_address"), checkout, undecided_followup=True)
     elif reply or assessment.get("status") not in (None, "unclear"):
         return bool(prompts)
     elif prompts:
@@ -528,7 +528,7 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
                 or local_now < last_prompt + timedelta(hours=48)
                 or len({stamp.date() for stamp in prompts}) > 1):
             return True
-        kind, body = "reminder", numbered_prompt(row["property"], checkout)
+        kind, body = "reminder", numbered_prompt(row.get("property_address"), checkout)
     else:
         first_day = arrival + timedelta(days=1)
         catchup = owner == "Kurt" and (
@@ -545,7 +545,7 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
         if db.one("SELECT 1 FROM extension_live_messages WHERE reservation_id=? AND checkout=?",
                   (rid, checkout.isoformat())):
             return True
-        kind, body = "initial", numbered_prompt(row["property"], checkout)
+        kind, body = "initial", numbered_prompt(row.get("property_address"), checkout)
     conversation_id = await syncer.hostaway.extension_conversation(rid, listing)
     for channel in EXTENSION_QUESTION_CHANNELS:
         claim = db.one(
