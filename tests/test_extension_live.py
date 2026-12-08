@@ -596,3 +596,65 @@ def test_standalone_status_note_updates_without_changing_availability(syncer):
     day["note"] = "Staff note"
     run(update_holds(manager, 101, [row], today, True, restore_holds=True))
     assert day == {"status": "available", "isAvailable": 1, "note": "Staff note"}
+
+
+@pytest.mark.parametrize(
+    "days_before, label, available, choice, expected",
+    [
+        (10, "Guest extension hold", 0, None, "hold_checkin"),
+        (10, "Guest extension hold", 0, "1", "hold_checkin"),
+        (10, "Guest extension hold", 0, "2", "hold_checkin"),
+        (10, "Guest extension hold", 1, None, "reminder"),
+        (10, "Turnover hold", 0, None, "reminder"),
+        (10, "Turnover hold", 0, "3", None),
+        (11, "Guest extension hold", 0, None, None),
+        (9, "Guest extension hold", 0, "3", None),
+    ],
+)
+def test_ten_day_checkin_checks_verified_holds_before_unanswered_reminder(
+    syncer, days_before, label, available, choice, expected,
+):
+    from app.extension_live import send_numbered_checkin
+
+    checkout = date(2027, 1, 3)
+    now = datetime(2027, 1, 3, 15, tzinfo=timezone.utc) - timedelta(days=days_before)
+    marker = f"[Stay Automation hold 101/{checkout}]"
+    syncer.db.execute(
+        "INSERT INTO extension_live_holds "
+        "(listing_id, night, reservation_id, marker, original_note, hold_label) "
+        "VALUES(101, ?, 17, ?, '', ?)", (checkout.isoformat(), marker, label),
+    )
+    sent = []
+
+    async def calendar(listing, first, last):
+        assert (listing, first, last) == (101, checkout.isoformat(), checkout.isoformat())
+        return [{"isAvailable": available, "status": "available" if available else "blocked", "note": marker}]
+
+    async def conversation(reservation, listing):
+        assert (reservation, listing) == (17, 101)
+        return 123
+
+    async def send(thread, body, *, communication_type):
+        assert thread == 123
+        sent.append((communication_type, body))
+
+    syncer.hostaway = SimpleNamespace(pricing_calendar=calendar, extension_conversation=conversation,
+                                       send_extension_message=send)
+    row = {
+        "id": 17, "listing_id": 101, "departure_date": checkout.isoformat(),
+        "arrival_date": "2026-12-01", "property_address": "123 Maple Lane",
+        "numbered_prompt_times": [now - timedelta(days=5)],
+        "structured_reply": {"choice": choice, "at": now} if choice else None,
+    }
+    for _ in range(2):
+        run(send_numbered_checkin(syncer, row, now, owner="Mike"))
+
+    if expected == "hold_checkin" and choice is None:
+        run(send_numbered_checkin(syncer, row, now + timedelta(days=1), owner="Mike"))
+
+    assert [channel for channel, _ in sent] == (["sms", "email"] if expected else [])
+    assert all("Maple Lane" in body for _, body in sent)
+    assert all(("reopen any nights" in body) == (expected == "hold_checkin") for _, body in sent)
+    assert {row["prompt"] for row in syncer.db.query("SELECT prompt FROM extension_prompt_deliveries")} == (
+        {expected} if expected else set()
+    )
