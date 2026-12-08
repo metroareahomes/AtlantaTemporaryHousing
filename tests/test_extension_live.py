@@ -599,20 +599,23 @@ def test_standalone_status_note_updates_without_changing_availability(syncer):
 
 
 @pytest.mark.parametrize(
-    "days_before, label, available, choice, expected",
+    "days_before, label, available, choice, reply_hours, expected",
     [
-        (10, "Guest extension hold", 0, None, "hold_checkin"),
-        (10, "Guest extension hold", 0, "1", "hold_checkin"),
-        (10, "Guest extension hold", 0, "2", "hold_checkin"),
-        (10, "Guest extension hold", 1, None, "reminder"),
-        (10, "Turnover hold", 0, None, "reminder"),
-        (10, "Turnover hold", 0, "3", None),
-        (11, "Guest extension hold", 0, None, None),
-        (9, "Guest extension hold", 0, "3", None),
+        (10, "Guest extension hold", 0, None, None, "hold_checkin"),
+        (10, "Guest extension hold", 0, "1", 49, "hold_checkin"),
+        (10, "Guest extension hold", 0, "1", 48, None),
+        (10, "Guest extension hold", 0, "3", 0, None),
+        (10, "Guest extension hold", 0, "text", 48, None),
+        (10, "Guest extension hold", 0, "2", 1, "hold_checkin"),
+        (10, "Guest extension hold", 1, None, None, "reminder"),
+        (10, "Turnover hold", 0, None, None, "reminder"),
+        (10, "Turnover hold", 0, "3", 1, None),
+        (11, "Guest extension hold", 0, None, None, None),
+        (9, "Guest extension hold", 0, "3", 1, None),
     ],
 )
 def test_ten_day_checkin_checks_verified_holds_before_unanswered_reminder(
-    syncer, days_before, label, available, choice, expected,
+    syncer, days_before, label, available, choice, reply_hours, expected,
 ):
     from app.extension_live import send_numbered_checkin
 
@@ -644,7 +647,10 @@ def test_ten_day_checkin_checks_verified_holds_before_unanswered_reminder(
         "id": 17, "listing_id": 101, "departure_date": checkout.isoformat(),
         "arrival_date": "2026-12-01", "property_address": "123 Maple Lane",
         "numbered_prompt_times": [now - timedelta(days=5)],
-        "structured_reply": {"choice": choice, "at": now} if choice else None,
+        "numbered_prompt_stage": None,
+        "structured_reply": {"choice": choice, "at": now - timedelta(hours=reply_hours)}
+        if choice in ("1", "2", "3") else None,
+        "definitive_reply_at": now - timedelta(hours=reply_hours) if choice == "text" else None,
     }
     for _ in range(2):
         run(send_numbered_checkin(syncer, row, now, owner="Mike"))
@@ -653,7 +659,8 @@ def test_ten_day_checkin_checks_verified_holds_before_unanswered_reminder(
         run(send_numbered_checkin(syncer, row, now + timedelta(days=1), owner="Mike"))
 
     assert [channel for channel, _ in sent] == (["sms", "email"] if expected else [])
-    assert all("Maple Lane" in body for _, body in sent)
+    assert all("one last time before the end of your stay" in body and "Maple Lane" in body
+               for _, body in sent)
     assert all(("reopen any nights" in body) == (expected == "hold_checkin") for _, body in sent)
     assert {row["prompt"] for row in syncer.db.query("SELECT prompt FROM extension_prompt_deliveries")} == (
         {expected} if expected else set()

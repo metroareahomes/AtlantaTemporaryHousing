@@ -517,6 +517,14 @@ async def has_verified_guest_hold(syncer, listing, reservation, checkout):
     return False
 
 
+def has_recent_definitive_reply(row, now):
+    reply = row.get("structured_reply")
+    stamp = row.get("definitive_reply_at")
+    if reply and reply["choice"] in ("1", "3"):
+        stamp = reply["at"]
+    return stamp is not None and timedelta(0) <= now - stamp <= timedelta(hours=48)
+
+
 async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
     """Send one logical prompt through the two authorized Hostaway gateways."""
     db = syncer.db
@@ -530,6 +538,7 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
     reply = row.get("structured_reply")
     prompts = row.get("numbered_prompt_times", [])
     if (local_now.date() == checkout - timedelta(days=10) and local_now.time() >= time(10)
+            and not has_recent_definitive_reply(row, now)
             and await has_verified_guest_hold(syncer, listing, rid, checkout)):
         kind, body = "hold_checkin", hold_checkin_prompt(row.get("property_address"), checkout)
     elif reply and reply["choice"] == "1" and "end" not in reply:
@@ -545,6 +554,7 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
     elif prompts:
         last_prompt = max(prompts)
         if (local_now.date() < checkout - timedelta(days=10)
+                or has_recent_definitive_reply(row, now)
                 or local_now < last_prompt + timedelta(hours=48)
                 or len({stamp.date() for stamp in prompts}) > 1):
             return True
@@ -554,7 +564,7 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
             (rid, checkout.isoformat()),
         ):
             return True
-        kind, body = "reminder", numbered_prompt(row.get("property_address"), checkout)
+        kind, body = "reminder", numbered_prompt(row.get("property_address"), checkout, final_checkin=True)
     else:
         first_day = arrival + timedelta(days=1)
         catchup = owner == "Kurt" and (
@@ -635,6 +645,7 @@ async def _review_live(syncer, calendar_only, owner, restore_holds):
                 due = row.get("checkout_checkin_due")
                 checkout = row["departure_date"]
                 if (row.get("error") or not due or not due <= now < due + timedelta(days=1) or
+                        has_recent_definitive_reply(row, now) or
                         not date.fromisoformat(row["arrival_date"]) <= now.date() < date.fromisoformat(checkout)):
                     continue
                 if not db.one("INSERT OR IGNORE INTO extension_live_messages VALUES (?,?) RETURNING reservation_id",
