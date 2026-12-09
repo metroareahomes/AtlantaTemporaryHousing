@@ -339,8 +339,11 @@ async def review_reservation(syncer, client, row):
                 and contact_for_extension):
             if result.get("host_followed_up") is True:
                 row["inquiry_followup_pending"] = True
-            if (result.get("inquiry_checkin_appropriate") is True
-                    and result.get("host_followed_up") is False and result.get("update_promised") is False):
+            should_ask = (
+                not row["short_stay"] or result.get("inquiry_checkin_appropriate") is True
+            )
+            if (should_ask and result.get("host_followed_up") is not True
+                    and result.get("update_promised") is not True):
                 row["inquiry_action"] = (
                     "If the inquiry overlaps dates the current guest may need, confirm their plans before responding."
                 )
