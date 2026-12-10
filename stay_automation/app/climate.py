@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from .matching import match_lock
+from .battery_workorders import report_batteries
 from .daily_temperature import DEFAULTS as DAILY_DEFAULTS, StayTemperaturePauses, intermediate_stay, daily_call
 
 log = logging.getLogger(__name__)
@@ -673,16 +674,27 @@ class ClimateManager:
         now = self.s.now()
         week = now.isocalendar()
         low = 0
-        for lock in self.db.query("SELECT l.*, p.name AS property_name FROM locks l "
+        readings = []
+        for lock in self.db.query("SELECT l.*, p.name AS property_name, p.address, p.hostaway_listing_id FROM locks l "
                                   "LEFT JOIN properties p ON p.id = l.property_id"):
             level = levels.get(lock["entity_id"])
             if level is None:
                 continue
             self.db.execute("UPDATE locks SET battery = ? WHERE id = ?", (level, lock["id"]))
+            if lock["hostaway_listing_id"] and lock["address"] and 0 <= level <= 100:
+                readings.append({
+                    "listingId": lock["hostaway_listing_id"],
+                    "address": lock["address"],
+                    "lockId": lock["entity_id"],
+                    "lockName": lock["name"] or lock["entity_id"],
+                    "percent": level,
+                    "observedAt": now.isoformat(),
+                })
             if level < limit:
                 low += 1
                 await self.alert(
                     f"Lock battery low: {lock['property_name'] or lock['name']}",
                     f"{lock['name']} is at {level}%. Replace the batteries.",
                     key=f"battery:{lock['id']}:{week.year}-W{week.week}", category="battery", property_id=lock["property_id"])
+        await report_batteries(self.s.settings, readings)
         return low
