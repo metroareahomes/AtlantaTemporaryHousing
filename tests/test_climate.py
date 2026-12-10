@@ -442,6 +442,25 @@ def test_low_battery_is_stored_and_alerted_once_a_week(cm):
     assert asyncio.run(cm.check_batteries()) == 0
 
 
+def test_workorders_receives_each_matched_lock_reading(cm, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    report = AsyncMock()
+    monkeypatch.setattr("app.climate.report_batteries", report)
+    cm.db.execute("UPDATE properties SET address = '123 Maple Street'")
+    cm.s.now = lambda: at("2030-06-10T12:00")
+    cm.ha.batteries = {"lock.maple": 15}
+
+    asyncio.run(cm.check_batteries())
+
+    _, readings = report.await_args.args
+    assert len(readings) == 1
+    assert readings[0]["lockId"] == "lock.maple"
+    assert readings[0]["address"] == "123 Maple Street"
+    assert readings[0]["percent"] == 15
+    assert readings[0]["listingId"] > 0
+
+
 def test_discovery_adds_and_matches_thermostats(cm):
     cm.ha.climate["climate.cedar"] = {**cm.ha.climate["climate.maple"], "entity_id": "climate.cedar",
                                       "name": "Maple 1 Upstairs Thermostat"}

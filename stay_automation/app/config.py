@@ -25,6 +25,8 @@ class Settings:
     extension_booking_markups: str = "{}"
     bentley_monthly_discount_pilot: bool = False
     portfolio_monthly_discount: bool = False
+    workorders_battery_url: str = ""
+    workorders_battery_token: str = ""
 
 
 def _load_dotenv(path: Path) -> None:
@@ -52,6 +54,8 @@ def load_settings() -> Settings:
             extension_booking_markups=str(options.get("extension_booking_markups", "{}")),
             bentley_monthly_discount_pilot=options.get("bentley_monthly_discount_pilot", True) is True,
             portfolio_monthly_discount=options.get("portfolio_monthly_discount", True) is True,
+            workorders_battery_url=str(options.get("workorders_battery_url", "")),
+            workorders_battery_token=str(options.get("workorders_battery_token", "")),
         )
 
     _load_dotenv(Path(".env"))
@@ -68,4 +72,6 @@ def load_settings() -> Settings:
         is_addon=False,
         extension_ai_api_key=os.environ.get("EXTENSION_AI_API_KEY", ""),
         extension_booking_markups=os.environ.get("EXTENSION_BOOKING_MARKUPS", "{}"),
+        workorders_battery_url=os.environ.get("WORKORDERS_BATTERY_URL", ""),
+        workorders_battery_token=os.environ.get("WORKORDERS_BATTERY_TOKEN", ""),
     )

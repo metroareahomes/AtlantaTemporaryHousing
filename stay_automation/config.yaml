@@ -1,5 +1,5 @@
 name: Stay Automation
-version: "0.6.156"
+version: "0.6.157"
 slug: stay_automation
 description: Hostaway reservations drive Schlage lock codes and Honeywell thermostats
 arch:
@@ -26,3 +26,5 @@ schema:
   extension_booking_markups: str?
   bentley_monthly_discount_pilot: bool?
   portfolio_monthly_discount: bool?
+  workorders_battery_url: str?
+  workorders_battery_token: password?
