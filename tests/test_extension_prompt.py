@@ -48,3 +48,24 @@ def test_undecided_followup_keeps_the_numbered_reply_open():
     assert reply["choice"] == "1"
     assert stage == "number"
     assert len(prompts) == 2
+
+
+def test_email_answer_with_flattened_signature():
+    checkout = date(2027, 1, 11)
+    start = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    prompt = (start, False, numbered_prompt("Wright Rd NE", checkout))
+    for body in (
+        "1 Jane Example www.example.com 404-555-0100 cell (text for fastest response)",
+        "<div>1</div><div>Jane Example</div>",
+        "1\nJane Example",
+    ):
+        reply, stage, _ = read_structured_reply({
+            1: prompt, 2: (start + timedelta(minutes=1), True, body),
+        }, checkout)
+        assert reply["choice"] == "1"
+        assert stage == "number"
+
+    reply, _, _ = read_structured_reply({
+        1: prompt, 2: (start + timedelta(minutes=1), True, "1 more question about checkout"),
+    }, checkout)
+    assert reply is None
