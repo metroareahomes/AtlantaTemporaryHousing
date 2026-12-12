@@ -232,3 +232,53 @@ def test_manual_sync_only_refreshes_the_selected_owners_listings_and_reservation
     assert db.query("SELECT hostaway_listing_id FROM properties") == [{"hostaway_listing_id": listing_id}]
     assert db.query("SELECT listing_id FROM reservations") == [{"listing_id": listing_id}]
     assert db.get_setting("last_sync_at") == "2026-01-01T00:00:00+00:00"
+
+
+def test_signed_email_reply_triggers_checkout_date_prompt_once(syncer, monkeypatch):
+    from dataclasses import replace
+    from datetime import date, datetime, timezone
+
+    from app.extension_prompt import numbered_prompt
+
+    checkout = date(2027, 1, 11)
+    now = datetime(2026, 12, 12, 16, tzinfo=timezone.utc)
+    monkeypatch.setattr(syncer, "now", lambda: now)
+    syncer.settings = replace(syncer.settings, extension_ai_api_key="test")
+    syncer.db.execute(
+        "INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES(100,'Kurt home','Kurt')"
+    )
+    syncer.db.set_setting("extension_live_properties", "[100]")
+    syncer.db.set_setting("extension_numbered_kurt", "1")
+    syncer.hostaway.reservations_data[1] = dict(
+        res(arrival="2026-12-11", departure=checkout.isoformat()), accountId=12345,
+    )
+
+    async def messages(reservation):
+        assert reservation == 1
+        base = dict(reservationId=1, accountId=12345, insertedOn="2026-12-12T15:26:00+00:00")
+        prompt = numbered_prompt("Wright Rd NE", checkout)
+        return [
+            dict(base, id=10, isIncoming=0, status="sent", body=prompt),
+            dict(base, id=11, isIncoming=0, status="failed", body=prompt),
+            dict(base, id=12, isIncoming=1, body="1 Jane Example www.example.com 404-555-0100"),
+        ]
+
+    async def extension_conversation(reservation, listing):
+        assert (reservation, listing) == (1, 100)
+        return 18
+
+    sent = []
+
+    async def send(conversation, body, *, communication_type):
+        assert conversation == 18
+        assert "What date would you like to check out?" in body
+        sent.append(communication_type)
+
+    monkeypatch.setattr(syncer.hostaway, "guest_messages", messages, raising=False)
+    monkeypatch.setattr(syncer.hostaway, "extension_conversation", extension_conversation, raising=False)
+    monkeypatch.setattr(syncer.hostaway, "send_extension_message", send, raising=False)
+    payload = {"object": "conversationMessage", "event": "message.received", "accountId": 12345,
+               "data": {"id": 12, "reservationId": 1, "isIncoming": 1}}
+    run(syncer.handle_webhook(payload))
+    run(syncer.handle_webhook(payload))
+    assert sent == ["sms", "email"]

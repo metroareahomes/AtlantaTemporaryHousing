@@ -1,4 +1,5 @@
 """Recognize structured extension replies in verified Hostaway conversations."""
+import html
 import re
 from datetime import date, timedelta
 
@@ -82,6 +83,18 @@ def read_structured_reply(thread, checkout):
                 stage = "date"
             continue
         answer = body.strip()
+        if stage == "number":
+            # Email gateways can append a signature or the quoted original below the answer.
+            text = re.sub(r"<(?:br\b[^>]*|/(?:div|p))>", "\n", answer, flags=re.IGNORECASE)
+            text = html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+            answer = text.partition("\n")[0].strip()
+            signature = re.fullmatch(
+                r"([123])\s+[A-Za-z][A-Za-z .’'-]+\s+(?:https?://)?(?:www\.)?"
+                r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}/?\s+\+?[0-9(][0-9(). -]{8,}[0-9](?:\s+.*)?",
+                answer, re.IGNORECASE,
+            )
+            if signature:
+                answer = signature[1]
         if stage == "number" and answer in ("1", "2", "3"):
             reply = {"id": mid, "choice": answer, "at": stamp}
             if answer != "1":

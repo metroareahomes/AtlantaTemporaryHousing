@@ -5,9 +5,10 @@ from itertools import groupby
 
 from httpx import HTTPError
 
+from .extension_followup import conversation
 from .extension_preview import scan_extensions, scan_kurt, turnover_nights
 from .extension_pricing import TZ, blocked, queue_extension_message, read_settings
-from .extension_prompt import date_prompt, hold_checkin_prompt, numbered_prompt
+from .extension_prompt import date_prompt, hold_checkin_prompt, numbered_prompt, read_structured_reply
 from .hostaway import EXTENSION_QUESTION_CHANNELS, HostawayError
 
 
@@ -582,6 +583,12 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
                   (rid, checkout.isoformat())):
             return True
         kind, body = "initial", numbered_prompt(row.get("property_address"), checkout)
+    await deliver_numbered_prompt(syncer, rid, listing, checkout, kind, body)
+    return True
+
+
+async def deliver_numbered_prompt(syncer, rid, listing, checkout, kind, body):
+    db = syncer.db
     conversation_id = await syncer.hostaway.extension_conversation(rid, listing)
     for channel in EXTENSION_QUESTION_CHANNELS:
         claim = db.one(
@@ -597,7 +604,57 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
                    level="warning", reservation_id=rid)
         else:
             db.log("extension.prompt_sent", f"Sent {kind} extension prompt via {channel}.", reservation_id=rid)
-    return True
+
+
+async def follow_up_on_extension_reply(syncer, raw):
+    """Respond to a verified yes without waiting for the calendar or AI review."""
+    db = syncer.db
+    if raw.get("status") not in ("new", "modified"):
+        return
+    rid, listing = int(raw["id"]), int(raw["listingMapId"])
+    prop = db.one("SELECT owner_scope FROM properties WHERE hostaway_listing_id=? AND active=1", (listing,))
+    owner = prop["owner_scope"] if prop else None
+    if owner not in ("Kurt", "Mike") or not db.get_bool(f"extension_numbered_{owner.lower()}"):
+        return
+    if listing not in selected_properties(db, owner):
+        return
+    now = syncer.now()
+    checkout = date.fromisoformat(raw["departureDate"])
+    if not date.fromisoformat(raw["arrivalDate"]) <= now.astimezone(TZ).date() < checkout:
+        return
+    if db.one(
+        "SELECT 1 FROM extension_prompt_deliveries WHERE reservation_id=? AND checkout=? AND prompt='date'",
+        (rid, checkout.isoformat()),
+    ):
+        return
+    messages = await syncer.hostaway.guest_messages(rid)
+    # An undelivered SMS cannot establish a prompt and must not hide a delivered email.
+    thread = conversation([m for m in messages if m.get("status", "sent") == "sent"], rid,
+                          syncer.settings.hostaway_account_id, now)
+    reply, stage, _ = read_structured_reply(thread, checkout)
+    if stage == "number" and reply and reply["choice"] == "1":
+        await deliver_numbered_prompt(syncer, rid, listing, checkout, "date", date_prompt(checkout))
+
+
+async def poll_numbered_extension_replies(syncer):
+    """Cover delayed or missing message webhooks for recent numbered prompts."""
+    today = syncer.now().astimezone(TZ).date()
+    candidates = syncer.db.query(
+        "SELECT DISTINCT r.id FROM reservations r JOIN extension_prompt_deliveries p "
+        "ON p.reservation_id=r.id AND p.checkout=r.departure_date "
+        "WHERE r.active=1 AND r.arrival_date<=? AND r.departure_date>? "
+        "AND p.prompt IN ('initial','reminder','undecided') "
+        "AND NOT EXISTS (SELECT 1 FROM extension_prompt_deliveries d "
+        "WHERE d.reservation_id=p.reservation_id AND d.checkout=p.checkout AND d.prompt='date')",
+        (today.isoformat(), today.isoformat()),
+    )
+    for candidate in candidates:
+        rid = candidate["id"]
+        try:
+            await follow_up_on_extension_reply(syncer, await syncer.hostaway.reservation(rid))
+        except (HostawayError, HTTPError, ValueError, KeyError, TypeError):
+            syncer.db.log("extension.reply_check_failed", "Could not check for an extension reply.",
+                          level="warning", reservation_id=rid)
 
 
 async def _review_live(syncer, calendar_only, owner, restore_holds):

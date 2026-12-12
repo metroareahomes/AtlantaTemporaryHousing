@@ -10,6 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .extension_inquiry import queue_inquiry
+from .extension_live import follow_up_on_extension_reply
 from .extension_pricing import ExtensionPricing
 from .config import Settings
 from .db import DB, utcnow
@@ -315,7 +316,9 @@ class Syncer:
         if _other_object(payload):
             inquiry_id = _incoming_message_reservation_id(payload, self.settings.hostaway_account_id)
             if inquiry_id is not None and self.settings.extension_ai_api_key:
-                queue_inquiry(self, await self.hostaway.reservation(inquiry_id), inquiry_id)
+                raw = await self.hostaway.reservation(inquiry_id)
+                queue_inquiry(self, raw, inquiry_id)
+                await follow_up_on_extension_reply(self, raw)
             return []
         self.db.set_setting("last_webhook_at", utcnow())
         reservation_id = webhook_reservation_id(payload, self.settings.hostaway_account_id)
