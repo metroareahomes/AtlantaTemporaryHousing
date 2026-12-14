@@ -670,28 +670,3 @@ def test_ten_day_checkin_checks_verified_holds_before_unanswered_reminder(
     assert {row["prompt"] for row in syncer.db.query("SELECT prompt FROM extension_prompt_deliveries")} == (
         {expected} if expected else set()
     )
-
-
-@pytest.mark.parametrize("nights, hour, sent", [(9, 15, False), (9, 16, True), (3, 16, False)])
-def test_initial_extension_question_can_send_after_checkin_on_arrival_day(syncer, nights, hour, sent):
-    from app.extension_live import send_numbered_checkin
-
-    sends = []
-
-    async def conversation(reservation, listing):
-        return 123
-
-    async def send(thread, body, *, communication_type):
-        sends.append(communication_type)
-
-    syncer.hostaway = SimpleNamespace(extension_conversation=conversation, send_extension_message=send)
-    arrival = date(2026, 12, 14)
-    row = {
-        "id": 17, "listing_id": 101, "arrival_date": arrival.isoformat(),
-        "departure_date": (arrival + timedelta(days=nights)).isoformat(),
-        "check_in_at": "2026-12-14T16:00:00-05:00",
-    }
-    now = datetime(2026, 12, 14, hour + 5, tzinfo=timezone.utc)
-    run(send_numbered_checkin(syncer, row, now, owner="Mike"))
-    run(send_numbered_checkin(syncer, row, now, owner="Mike"))
-    assert sends == (["sms", "email"] if sent else [])

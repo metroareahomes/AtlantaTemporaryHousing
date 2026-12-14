@@ -1,6 +1,6 @@
 """Opt-in Hostaway calendar holds and selected-property checkout messages."""
 import json
-from datetime import date, datetime, time, timedelta
+from datetime import date, time, timedelta
 from itertools import groupby
 
 from httpx import HTTPError
@@ -535,15 +535,8 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
     checkout = date.fromisoformat(row["departure_date"])
     arrival = date.fromisoformat(row["arrival_date"])
     local_now = now.astimezone(TZ)
-    if (checkout - arrival).days < 4 or not arrival <= local_now.date() < checkout:
+    if (checkout - arrival).days < 4 or not arrival < local_now.date() < checkout:
         return False
-    if local_now.date() == arrival:
-        check_in_at = row.get("check_in_at")
-        if not check_in_at:
-            return False
-        scheduled_check_in = datetime.fromisoformat(check_in_at).astimezone(TZ)
-        if scheduled_check_in.date() != arrival or local_now < scheduled_check_in:
-            return False
     assessment = row.get("checkout_assessment") or {}
     reply = row.get("structured_reply")
     prompts = row.get("numbered_prompt_times", [])
@@ -578,12 +571,13 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
             return True
         kind, body = "reminder", numbered_prompt(row.get("property_address"), checkout, final_checkin=True)
     else:
+        first_day = arrival + timedelta(days=1)
         catchup = owner == "Kurt" and (
             db.get_setting("extension_numbered_catchup_kurt", "") == local_now.date().isoformat()
         )
         if catchup and (checkout - local_now.date()).days < 4:
             return True
-        if not (local_now.date() == arrival or catchup) or local_now.time() < time(10):
+        if not (local_now.date() == first_day or catchup) or local_now.time() < time(10):
             return False
         if assessment.get("host_followed_up") or assessment.get("update_promised") or (
             assessment and assessment.get("checkout_checkin_appropriate") is not True
