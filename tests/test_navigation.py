@@ -50,7 +50,7 @@ def test_navigation_groups_work_and_marks_the_current_page(syncer, path, href):
     html = TestClient(create_app(syncer)).get(path).text
     nav = Navigation()
     nav.feed(html)
-    assert [link["text"] for link in nav.links if not link["nested"]] == ["Today", "Properties"]
+    assert [link["text"] for link in nav.links if not link["nested"]] == ["Today", "Properties", "Market Search"]
     assert [link["href"] for link in nav.links if link["current"] == "page"] == [href]
     labels = [link["text"] for link in nav.links]
     assert labels.count("Who’s extending?") == labels.count("Turnover rules") == 1

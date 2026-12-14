@@ -22,6 +22,7 @@
       <nav aria-label="Main navigation">
         <a href=".{{ owner_query }}" {{ 'aria-current=page' if active == 'status' }}>Today</a>
         <a href="properties{{ owner_query }}" {{ 'aria-current=page' if active == 'properties' }}>Properties</a>
+        <a href="staff-signin/market-search">Market Search</a>
         <details class="menu {{ 'on' if active in ['extension-preview', 'turnover-rules', 'extension-pricing', 'monthly-discount-savings', 'monday-special', 'thursday-special'] }}">
           <summary>Bookings</summary>
           <div class="menu-panel">
