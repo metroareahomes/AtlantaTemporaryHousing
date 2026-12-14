@@ -509,12 +509,13 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
                 if draft is None:
                     result = await client.get(destination, params={"drafts": "1"})
                     result.raise_for_status()
-                    drafts = result.json()["drafts"]
+                    summary = result.json()
+                    drafts, connected = summary["drafts"], summary.get("connected", False)
                 else:
                     result = await client.post(
                         destination, json=draft, headers={"Origin": staff_signin.RENDER_ORIGIN},
                     )
-                    if result.status_code in (201, 400, 413, 415):
+                    if result.status_code in (201, 202, 400, 404, 409, 413, 415, 503):
                         return JSONResponse(result.json(), status_code=result.status_code,
                                             headers=response_headers)
                     raise ValueError("Market Search rejected the request.")
@@ -525,7 +526,7 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
             response = page(request, "market_search.html", drafts=[], draft_error=message, response_status=502)
             response.headers.update(response_headers)
             return response
-        response = page(request, "market_search.html", drafts=drafts)
+        response = page(request, "market_search.html", drafts=drafts, connected=connected)
         response.headers.update(response_headers)
         return response
 
