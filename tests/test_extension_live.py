@@ -614,8 +614,9 @@ def test_standalone_status_note_updates_without_changing_availability(syncer):
         (9, "Guest extension hold", 0, "3", 1, None),
     ],
 )
+@pytest.mark.parametrize("stay_nights, question_hours", [(19, 72), (20, 47), (20, 48)])
 def test_ten_day_checkin_checks_verified_holds_before_unanswered_reminder(
-    syncer, days_before, label, available, choice, reply_hours, expected,
+    syncer, days_before, label, available, choice, reply_hours, expected, stay_nights, question_hours,
 ):
     from app.extension_live import send_numbered_checkin
 
@@ -645,13 +646,17 @@ def test_ten_day_checkin_checks_verified_holds_before_unanswered_reminder(
                                        send_extension_message=send)
     row = {
         "id": 17, "listing_id": 101, "departure_date": checkout.isoformat(),
-        "arrival_date": "2026-12-01", "property_address": "123 Maple Lane",
+        "arrival_date": (checkout - timedelta(days=stay_nights)).isoformat(),
+        "property_address": "123 Maple Lane",
+        "last_departure_question_at": now - timedelta(hours=question_hours),
         "numbered_prompt_times": [now - timedelta(days=5)],
         "numbered_prompt_stage": None,
         "structured_reply": {"choice": choice, "at": now - timedelta(hours=reply_hours)}
         if choice in ("1", "2", "3") else None,
         "definitive_reply_at": now - timedelta(hours=reply_hours) if choice == "text" else None,
     }
+    if stay_nights < 20 or question_hours < 48:
+        expected = None
     for _ in range(2):
         run(send_numbered_checkin(syncer, row, now, owner="Mike"))
 

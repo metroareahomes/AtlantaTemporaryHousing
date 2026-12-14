@@ -6,7 +6,7 @@ import httpx
 
 from .extension_followup import assess, assess_cached, conversation, followup_due_at, followup_text, next_us_thanksgiving, relative_weekdays
 from .extension_pricing import TZ, blocked
-from .extension_prompt import read_structured_reply
+from .extension_prompt import last_departure_question, read_structured_reply, ten_day_checkin_eligible
 from .hostaway import HostawayError
 
 LABELS = {
@@ -38,7 +38,10 @@ def preview_checkout_checkin(row, result, checkout, now):
     row["next_action"] = (
         "Review checkout plans internally. Contact the guest only if a checkout confirmation is needed."
     )
-    if result.get("checkout_checkin_appropriate") is True and result.get("update_promised") is not True:
+    if (result.get("checkout_checkin_appropriate") is True
+            and result.get("update_promised") is not True
+            and ten_day_checkin_eligible(date.fromisoformat(row["arrival_date"]), checkout, now,
+                                         row.get("last_departure_question_at"))):
         row["next_action"] = "Confirm the guest’s checkout plans before releasing any extension hold."
         row["followup"] = (
             "Hi! We just wanted to check in one last time before the end of your stay. "
@@ -253,6 +256,7 @@ async def review_reservation(syncer, client, row):
     ) if thread else {}
     reply, stage, prompts = read_structured_reply(thread, checkout)
     result = result or {}
+    row["last_departure_question_at"] = last_departure_question(thread, result.get("departure_question_message_id"))
     evidence_id = result.get("guest_message_id")
     if reply and (result.get("status") in (None, "unclear")
                   or evidence_id not in thread

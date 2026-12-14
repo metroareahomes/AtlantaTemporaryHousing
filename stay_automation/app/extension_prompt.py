@@ -69,6 +69,26 @@ def date_prompt(checkout):
     )
 
 
+def last_departure_question(thread, assessed_message_id):
+    """Find the latest verified outgoing departure question in the conversation."""
+    for mid, (stamp, incoming, body) in reversed(thread.items()):
+        if not incoming and (
+            mid == assessed_message_id
+            or PROMPT_INSTRUCTION in body
+            or DATE_INSTRUCTION in body
+            or "one last time before the end of your stay" in body
+            or "confirm whether you’re still planning to check out" in body
+        ):
+            return stamp
+    return None
+
+
+def ten_day_checkin_eligible(arrival, checkout, now, last_question):
+    return (checkout - arrival).days >= 20 and (
+        last_question is None or now - last_question >= timedelta(hours=48)
+    )
+
+
 def read_structured_reply(thread, checkout):
     """Accept a number or date only when the corresponding prompt is open."""
     stage = None

@@ -8,7 +8,9 @@ from httpx import HTTPError
 from .extension_followup import conversation
 from .extension_preview import scan_extensions, scan_kurt, turnover_nights
 from .extension_pricing import TZ, blocked, queue_extension_message, read_settings
-from .extension_prompt import date_prompt, hold_checkin_prompt, numbered_prompt, read_structured_reply
+from .extension_prompt import (
+    date_prompt, hold_checkin_prompt, numbered_prompt, read_structured_reply, ten_day_checkin_eligible,
+)
 from .hostaway import EXTENSION_QUESTION_CHANNELS, HostawayError
 
 
@@ -538,7 +540,8 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
     assessment = row.get("checkout_assessment") or {}
     reply = row.get("structured_reply")
     prompts = row.get("numbered_prompt_times", [])
-    if (local_now.date() == checkout - timedelta(days=10) and local_now.time() >= time(10)
+    ten_day_eligible = ten_day_checkin_eligible(arrival, checkout, now, row.get("last_departure_question_at"))
+    if (ten_day_eligible and local_now.date() == checkout - timedelta(days=10) and local_now.time() >= time(10)
             and not has_recent_definitive_reply(row, now)
             and await has_verified_guest_hold(syncer, listing, rid, checkout)):
         kind, body = "hold_checkin", hold_checkin_prompt(row.get("property_address"), checkout)
@@ -556,7 +559,8 @@ async def send_numbered_checkin(syncer, row, now, owner="Kurt"):
         last_prompt = max(prompts)
         if (local_now.date() < checkout - timedelta(days=10)
                 or has_recent_definitive_reply(row, now)
-                or local_now < last_prompt + timedelta(hours=48)
+                or not ten_day_eligible
+                or now - last_prompt < timedelta(hours=48)
                 or len({stamp.date() for stamp in prompts}) > 1):
             return True
         if db.one(
@@ -703,7 +707,7 @@ async def _review_live(syncer, calendar_only, owner, restore_holds):
                 checkout = row["departure_date"]
                 if (row.get("error") or not due or not due <= now < due + timedelta(days=1) or
                         has_recent_definitive_reply(row, now) or
-                        not date.fromisoformat(row["arrival_date"]) <= now.date() < date.fromisoformat(checkout)):
+                        not date.fromisoformat(row["arrival_date"]) < now.astimezone(TZ).date() < date.fromisoformat(checkout)):
                     continue
                 if not db.one("INSERT OR IGNORE INTO extension_live_messages VALUES (?,?) RETURNING reservation_id",
                           (row["id"], checkout)):

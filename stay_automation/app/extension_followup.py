@@ -142,6 +142,7 @@ async def assess(client, thread, checkout, nights, *, outlook=False, previous=No
                    "checkout makes sense in context. Return false if plans are already settled, someone already "
                    "asked, the guest promised an update, the conversation indicates sensitive circumstances "
                    "or another housing search, or contact may be unwelcome. "
+                   "Return departure_question_message_id as the integer ID of the most recent outgoing message asking the guest when they plan to check out, confirming a departure date, or asking if they need to extend, even if the guest has already replied or the booked dates have changed. Return null if there is no such message. "
                    "Use the latest clear guest position for this checkout, even if dates are unknown. "
                    "Resolve relative dates using the message timestamp and the booked checkout. "
                    "If the guest says a duration like two extra nights, add it to booked checkout. "
@@ -174,7 +175,7 @@ async def assess_cached(syncer, reservation_id, client, thread, checkout, nights
     messages = list(thread.items())
     digest = thread_digest(messages)
     mode = "outlook" if outlook else "followup"
-    context = json.dumps([1, str(syncer.settings.hostaway_account_id), checkout.isoformat(),
+    context = json.dumps([2, str(syncer.settings.hostaway_account_id), checkout.isoformat(),
                           nights, reservation_context])
     async with syncer.extension_assessment_lock:
         db = syncer.db
@@ -191,7 +192,7 @@ async def assess_cached(syncer, reservation_id, client, thread, checkout, nights
             if 0 < count < len(messages) and cached["digest"] == thread_digest(messages[:count]):
                 context_ids = {previous.get(field) for field in (
                     "guest_message_id", "last_update_message_id", "timing_message_id",
-                    "pending_alteration_message_id",
+                    "pending_alteration_message_id", "departure_question_message_id",
                 ) if type(previous.get(field)) is int}
                 context_ids.update(mid for mid, _ in messages[max(0, count - 2):count])
                 subset = dict((mid, message) for mid, message in messages[:count] if mid in context_ids)
