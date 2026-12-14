@@ -5,7 +5,11 @@
 <div class="narrow">
   <section class="panel">
     <p>Compare homes within <strong>2 miles</strong> for a <strong>2-night stay</strong> starting on the search date.</p>
-    <p class="sub">Save search drafts here. Scheduled searches require a live availability and quote source.</p>
+    {% if connected %}
+    <p class="sub">Searches check Airbnb availability and quotes for the exact stay dates.</p>
+    {% else %}
+    <p class="sub">Live pricing is paused until a SearchAPI key is configured in Render.</p>
+    {% endif %}
     <form id="market-search-draft" class="stack cols">
       <label>Street address, city, state and ZIP<input name="address" maxlength="300" required></label>
       <label>Property type<select name="propertyType" required>
@@ -30,10 +34,11 @@
 {% elif drafts %}
 <div class="scroll">
   <table>
-    <thead><tr><th scope="col">Address</th><th scope="col">Type</th><th scope="col">Bedrooms</th><th scope="col">Bathrooms</th><th scope="col">Adults</th><th scope="col">Check-in</th><th scope="col">Atlanta time</th><th scope="col">Checkout</th><th scope="col">Repeat</th></tr></thead>
+    <thead><tr><th scope="col">Address</th><th scope="col">Type</th><th scope="col">Bedrooms</th><th scope="col">Bathrooms</th><th scope="col">Adults</th><th scope="col">Check-in</th><th scope="col">Atlanta time</th><th scope="col">Checkout</th><th scope="col">Repeat</th><th scope="col">Search</th></tr></thead>
     <tbody>
     {% for draft in drafts %}
-      <tr><th scope="row">{{ draft.address }}</th><td>{{ draft.propertyType }}</td><td>{{ draft.bedrooms }}</td><td>{{ draft.bathrooms }}</td><td>{{ draft.adults }}</td><td>{{ draft.searchDate }}</td><td>{{ draft.searchTime }}</td><td>{{ draft.checkout }}</td><td>{{ draft.repeat|capitalize }}</td></tr>
+      <tr><th scope="row">{{ draft.address }}</th><td>{{ draft.propertyType }}</td><td>{{ draft.bedrooms }}</td><td>{{ draft.bathrooms }}</td><td>{{ draft.adults }}</td><td>{{ draft.searchDate }}</td><td>{{ draft.searchTime }}</td><td>{{ draft.checkout }}</td><td>{{ draft.repeat|capitalize }}</td>
+      <td><button type="button" class="run-market-search" data-draft-id="{{ draft.id }}"{% if not connected or (draft.report and draft.report.status == 'running') %} disabled{% endif %}>Run tonight</button></td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -41,6 +46,32 @@
 {% else %}
 <p>No drafts saved yet.</p>
 {% endif %}
+{% macro usd(value) %}{% if value is not none %}${{ '%.2f'|format(value) }}{% else %}—{% endif %}{% endmacro %}
+{% for draft in drafts if draft.report %}
+{% set report = draft.report %}
+<section>
+  <h2>Search results · {{ draft.address }}</h2>
+  <p>{{ report.searchDate }} to {{ report.checkout }}.
+    {% if report.status == 'complete' %}
+      {{ report.matches|length }} verified matches within {{ report.searchedMiles }} miles. {{ report.source }}.
+      {% if report.matches|length < report.minimumMatches %}Fewer than 10 verified matches found.{% endif %}
+    {% elif report.status == 'running' %}
+      <span class="market-search-running">Search running…</span>
+    {% else %}
+      {{ report.message }}
+    {% endif %}
+  </p>
+  {% if report.matches %}
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Listing</th><th scope="col">Miles</th><th scope="col">Type</th><th scope="col">Bedrooms</th><th scope="col">Bathrooms</th><th scope="col">Night 1</th><th scope="col">Night 2</th><th scope="col">Fees shown</th><th scope="col">Taxes shown</th><th scope="col">Two-night total</th></tr></thead>
+    <tbody>
+    {% for match in report.matches %}
+    <tr><th scope="row"><a href="{{ match.url }}" target="_blank" rel="noopener noreferrer">{{ match.title }}</a></th><td>{{ match.distanceMiles }}</td><td>{{ match.propertyType }}</td><td>{{ match.bedrooms }}</td><td>{{ match.bathrooms }}</td><td>{{ usd(match.nightOne) }}</td><td>{{ usd(match.nightTwo) }}</td><td>{{ usd(match.fees) }}</td><td>{{ usd(match.taxes) }}</td><td>{{ usd(match.total) }}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% endif %}
+</section>
+{% endfor %}
 <script>
 const marketForm = document.getElementById('market-search-draft');
 const marketNotice = document.getElementById('market-search-notice');
@@ -63,5 +94,27 @@ marketForm.addEventListener('submit', async (event) => {
     button.disabled = false;
   }
 });
+for (const button of document.querySelectorAll('.run-market-search')) {
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    marketNotice.textContent = 'Starting search…';
+    try {
+      const result = await fetch('market-search', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({action:'runTonight', id:button.dataset.draftId})
+      });
+      const payload = await result.json();
+      if (!result.ok) throw new Error(payload.error || 'Could not start the search.');
+      window.location.replace('market-search');
+    } catch (error) {
+      marketNotice.textContent = error.message;
+      button.disabled = false;
+    }
+  });
+}
+if (document.querySelector('.market-search-running')) {
+  const reload = setTimeout(() => window.location.reload(), 5000);
+  marketForm.addEventListener('input', () => clearTimeout(reload), {once:true});
+}
 </script>
 {% endblock %}
