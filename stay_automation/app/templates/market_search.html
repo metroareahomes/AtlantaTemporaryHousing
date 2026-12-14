@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% set active = 'market-search' %}
+{% block body %}
+<div class="page-head"><h1>Market Search</h1></div>
+<div class="narrow">
+  <section class="panel">
+    <p>Compare homes within <strong>2 miles</strong> for a <strong>2-night stay</strong> starting on the search date.</p>
+    <p class="sub">Save search drafts here. Scheduled searches require a live availability and quote source.</p>
+    <form id="market-search-draft" class="stack cols">
+      <label>Street address, city, state and ZIP<input name="address" maxlength="300" required></label>
+      <label>Property type<select name="propertyType" required>
+        <option value="">Choose a type</option><option>House</option><option>Condo</option><option>Townhome</option>
+      </select></label>
+      <label>Bedrooms<input type="number" name="bedrooms" min="0" max="100" required></label>
+      <label>Bathrooms<input type="number" name="bathrooms" min="0" max="100" step="0.5" required></label>
+      <label>Adults<input type="number" name="adults" min="1" max="100" value="2" required></label>
+      <label>Search date<input type="date" name="searchDate" required></label>
+      <label>Search time (Atlanta)<input type="time" name="searchTime" required></label>
+      <label>Repeat<select name="repeat" required>
+        <option value="">Choose a schedule</option><option value="once">Once</option><option value="weekly">Weekly</option>
+      </select></label>
+      <button class="primary">Save draft</button>
+    </form>
+    <p id="market-search-notice" role="status"></p>
+  </section>
+</div>
+<h2>Saved drafts</h2>
+{% if draft_error %}
+<p role="alert">{{ draft_error }} <a href="market-search">Retry</a></p>
+{% elif drafts %}
+<div class="scroll">
+  <table>
+    <thead><tr><th scope="col">Address</th><th scope="col">Type</th><th scope="col">Bedrooms</th><th scope="col">Bathrooms</th><th scope="col">Adults</th><th scope="col">Check-in</th><th scope="col">Atlanta time</th><th scope="col">Checkout</th><th scope="col">Repeat</th></tr></thead>
+    <tbody>
+    {% for draft in drafts %}
+      <tr><th scope="row">{{ draft.address }}</th><td>{{ draft.propertyType }}</td><td>{{ draft.bedrooms }}</td><td>{{ draft.bathrooms }}</td><td>{{ draft.adults }}</td><td>{{ draft.searchDate }}</td><td>{{ draft.searchTime }}</td><td>{{ draft.checkout }}</td><td>{{ draft.repeat|capitalize }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p>No drafts saved yet.</p>
+{% endif %}
+<script>
+const marketForm = document.getElementById('market-search-draft');
+const marketNotice = document.getElementById('market-search-notice');
+marketForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = marketForm.querySelector('button');
+  const draft = Object.fromEntries(new FormData(marketForm));
+  for (const field of ['bedrooms', 'bathrooms', 'adults']) draft[field] = Number(draft[field]);
+  button.disabled = true;
+  marketNotice.textContent = 'Saving…';
+  try {
+    const result = await fetch('market-search', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(draft)
+    });
+    const payload = await result.json();
+    if (!result.ok) throw new Error(payload.error || 'Could not save the draft.');
+    window.location.replace('market-search?notice=Search+draft+saved.');
+  } catch (error) {
+    marketNotice.textContent = error.message;
+    button.disabled = false;
+  }
+});
+</script>
+{% endblock %}

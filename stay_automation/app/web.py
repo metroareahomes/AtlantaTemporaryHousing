@@ -462,6 +462,8 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
             raise HTTPException(403, "This page requires an authorized Home Assistant account.")
         if destination == "journey-log":
             return await open_journey_log(request, username)
+        if destination == "market-search":
+            return RedirectResponse("../market-search", status_code=303)
         nonce = secrets.token_urlsafe(24)
         response = page(request, "staff_signin.html", render_origin=staff_signin.RENDER_ORIGIN,
                         assertion=staff_signin.assertion(db, username, destination), script_nonce=nonce)
@@ -470,6 +472,61 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
         response.headers["Content-Security-Policy"] = (
             f"default-src 'none'; script-src 'nonce-{nonce}'; form-action {staff_signin.RENDER_ORIGIN}"
         )
+        return response
+
+    @app.get("/market-search", response_class=HTMLResponse)
+    @app.post("/market-search")
+    async def market_search(request: Request):
+        username = staff_signin.staff_username(request)
+        if not username:
+            raise HTTPException(403, "This page requires an authorized Home Assistant account.")
+        draft = None
+        if request.method == "POST":
+            if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+                return JSONResponse({"error": "Send the draft as JSON."}, status_code=415)
+            body = bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body) > 4096:
+                    return JSONResponse({"error": "The draft is too large."}, status_code=413)
+            try:
+                draft = json.loads(body)
+            except (ValueError, UnicodeError):
+                return JSONResponse({"error": "Send a valid search draft."}, status_code=400)
+            if not isinstance(draft, dict):
+                return JSONResponse({"error": "Send a valid search draft."}, status_code=400)
+        destination = "/owner-settings/market-search"
+        response_headers = {"Cache-Control": "private, no-store"}
+        try:
+            async with httpx.AsyncClient(base_url=staff_signin.RENDER_ORIGIN, timeout=12) as client:
+                sign_in = await client.post(
+                    "/staff-signin",
+                    data={"assertion": staff_signin.assertion(db, username, "market-search")},
+                    headers={"Origin": "https://ha.atlantatemporaryhousing.com"},
+                )
+                if sign_in.status_code != 303 or sign_in.headers.get("Location") != destination:
+                    raise ValueError("Market Search staff sign-in failed.")
+                if draft is None:
+                    result = await client.get(destination, params={"drafts": "1"})
+                    result.raise_for_status()
+                    drafts = result.json()["drafts"]
+                else:
+                    result = await client.post(
+                        destination, json=draft, headers={"Origin": staff_signin.RENDER_ORIGIN},
+                    )
+                    if result.status_code in (201, 400, 413, 415):
+                        return JSONResponse(result.json(), status_code=result.status_code,
+                                            headers=response_headers)
+                    raise ValueError("Market Search rejected the request.")
+        except (httpx.HTTPError, ValueError, KeyError):
+            message = "Market Search is temporarily unavailable."
+            if request.method == "POST":
+                return JSONResponse({"error": message}, status_code=502, headers=response_headers)
+            response = page(request, "market_search.html", drafts=[], draft_error=message, response_status=502)
+            response.headers.update(response_headers)
+            return response
+        response = page(request, "market_search.html", drafts=drafts)
+        response.headers.update(response_headers)
         return response
 
     async def open_journey_log(request: Request, username: str):
