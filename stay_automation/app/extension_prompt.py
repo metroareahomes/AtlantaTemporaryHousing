@@ -35,9 +35,10 @@ def numbered_prompt(property_address, checkout, *, undecided_followup=False, fin
             "Has anything changed since we last asked?"
         )
         planning_note = (
-            "\n\nIf you’re still unsure, you can reply 2 and then send a separate message with the "
-            "latest date you might need to check out. An estimate is fine. That gives us a date "
-            "to work with so we can try to hold the extra nights for you."
+            "\n\nIf you’re still deciding, reply 2, then send us the latest date you might need "
+            "to check out in a separate message. Your best estimate is fine. We need that date "
+            "so we can try to hold enough nights for you. Until we hear from you, another guest "
+            "could book nights you may need."
         )
     else:
         greeting = "Hi! "
