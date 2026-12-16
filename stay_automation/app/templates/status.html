@@ -46,6 +46,7 @@
       <div class="q-body">
         <div class="q-name">{{ r.name }}</div>
         <div class="sub">{{ r.context }}</div>
+        {% if r.daily_pause %}<div class="sub warn" title="{{ r.daily_pause.reason }}">Daily temperature reset paused for this stay · {{ r.daily_pause.source }}</div>{% endif %}
         <ul>
           {% for p in r.problems %}<li>{{ p.text }}</li>{% endfor %}
         </ul>
@@ -101,6 +102,7 @@
       </details>{% endif %}
     </div>
     <div class="climate">
+      {% if r.daily_pause %}<div class="sub warn" title="{{ r.daily_pause.reason }}">Daily temperature reset paused for this stay<br>Clears at checkout · {{ r.daily_pause.source }}</div>{% endif %}
       {% for c in r.climate %}
         {% set bits = c.line.split(' · ', 1) %}
         <div>

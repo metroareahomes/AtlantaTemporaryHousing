@@ -1,3 +1,8 @@
+## 0.6.167
+
+- Display reservation-scoped daily temperature pauses on Today as well as Properties.
+- Associate new pause events with the property and make existing pause events discoverable in property-filtered activity logs.
+
 ## 0.6.166
 
 - Pace all repeated vacant thermostat adjustments by the thermostat retry interval, including in-range setpoints and HVAC mode drift.
