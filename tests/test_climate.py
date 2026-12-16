@@ -383,7 +383,18 @@ def test_retry_wait_clears_when_the_thermostat_is_already_right(cm):
 def test_unavailable_after_a_write_is_not_logged_as_a_failed_set(cm):
     cm.ha.unavailable_after_set = True
     tick(cm, at("2030-06-10T12:00"))
-    assert row(cm)["last_mode"] == "vacant" and row(cm)["fail_count"] == 0
+    assert row(cm)["last_mode"] is None and row(cm)["fail_count"] == 0
+    assert row(cm)["retry_after"]
+    assert not cm.db.one("SELECT 1 FROM events WHERE kind = 'thermostat.set'")
+    assert cm.db.one("SELECT 1 FROM events WHERE kind = 'thermostat.unconfirmed'")
+    thermostat = cm.ha.climate["climate.maple"]
+    thermostat.update(state="cool", target_temp=72)
+    tick(cm, at("2030-06-10T12:05"))
+    assert len(cm.ha.sets) == 1
+    thermostat["target_temp"] = 78
+    tick(cm, at("2030-06-10T12:10"))
+    assert len(cm.ha.sets) == 1 and row(cm)["last_mode"] == "vacant"
+    assert row(cm)["retry_after"] is None
     assert not cm.db.one("SELECT 1 FROM events WHERE kind = 'thermostat.failed'")
 
 
@@ -660,14 +671,18 @@ def test_wrong_mode_correct_number_does_not_clear_failure_or_send_temperature(cm
     assert cm.ha.sets == []
 
 
-def test_vacant_drift_corrected_again_same_day_before_reset_hour(cm):
+def test_vacant_drift_waits_for_cooldown_even_before_reset_hour(cm):
     tick(cm, at("2030-12-10T01:00"))
     cm.ha.sets.clear()
     cm.ha.climate["climate.maple"].update(state="heat",target_temp=68)
     tick(cm, at("2030-12-10T01:05"))
+    assert cm.ha.sets == []
+    tick(cm, at("2030-12-10T02:00"))
     assert cm.ha.sets == [("climate.maple",55.0,None,None)]
-    tick(cm, at("2030-12-10T01:10"))
+    cm.ha.climate["climate.maple"].update(state="off", target_temp=68)
+    tick(cm, at("2030-12-10T02:05"))
     assert len(cm.ha.sets) == 1
+    assert cm.ha.modes == [("climate.maple", "heat")]
 
 
 def test_limited_vacant_target_does_not_rewrite_on_each_check(cm):
@@ -701,6 +716,8 @@ def test_vacant_summer_drift_corrects_without_waiting_for_next_day(cm):
     cm.ha.sets.clear()
     cm.ha.climate["climate.maple"]["target_temp"] = 68
     tick(cm, at("2030-06-10T12:05"))
+    assert cm.ha.sets == []
+    tick(cm, at("2030-06-10T13:00"))
     assert cm.ha.sets == [("climate.maple",78.0,None,None)]
 
 
@@ -755,3 +772,36 @@ def test_dashboard_defers_a_mismatch_during_verification_but_keeps_offline_warni
     cm.s.now = lambda: at("2030-12-10T01:01")
     cm.db.execute("UPDATE thermostats SET offline_since=?,state='unavailable'", (cm.s.now().isoformat(),))
     assert "Offline since" in client(cm).get("/?show=all").text
+
+
+def test_vacant_cooldown_does_not_block_new_occupancy_or_checkout(cm):
+    tick(cm, at("2030-06-12T12:55"))
+    assert cm.ha.sets[-1][1] == 78
+    tick(cm, at("2030-06-12T13:00"))
+    assert cm.ha.sets[-1][1] == 72
+    cancelled = res()
+    cancelled["status"] = "cancelled"
+    cm.s.upsert_reservation(cancelled)
+    tick(cm, at("2030-06-12T13:05"))
+    assert cm.ha.sets[-1][1] == 78
+    assert len(cm.ha.sets) == 3
+
+
+def test_unconfirmed_vacancy_does_not_block_new_checkin(cm):
+    cm.ha.unavailable_after_set = True
+    tick(cm, at("2030-06-12T12:55"))
+    cm.ha.unavailable_after_set = False
+    cm.ha.climate["climate.maple"].update(state="cool", target_temp=78)
+    tick(cm, at("2030-06-12T13:00"))
+    assert [call[1] for call in cm.ha.sets] == [78, 72]
+    assert row(cm)["last_mode"] == "occupied"
+    assert row(cm)["retry_after"] is None
+
+
+def test_unavailable_readback_after_post_error_is_not_success(cm):
+    cm.ha.unavailable_after_set = True
+    cm.ha.error_after_set = True
+    tick(cm, at("2030-06-10T12:00"))
+    assert row(cm)["last_mode"] is None
+    assert cm.db.one("SELECT 1 FROM events WHERE kind = 'thermostat.unconfirmed'")
+    assert not cm.db.one("SELECT 1 FROM events WHERE kind = 'thermostat.set'")
