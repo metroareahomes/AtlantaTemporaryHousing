@@ -314,13 +314,18 @@ class ClimateManager:
         reservations = self.s.reservations_for(t["property_id"])
         occupying = occupying_reservation(reservations, now, cfg["therm_lead_hours"], cfg["therm_lag_hours"])
         mode = "occupied" if occupying else "vacant"
+        reservation_id = occupying["id"] if occupying else None
+        policy = f"{t['property_id']}:{mode}:{reservation_id}"
+        pending_key = f"thermostat_pending_policy:{t['entity_id']}"
+        pending = self.db.get_setting(pending_key)
+        policy_changed = bool(pending and pending != policy)
         last_applied = None
         if t["last_applied_at"]:
             last_applied = datetime.fromisoformat(t["last_applied_at"]).astimezone(self.s.tz)
 
         # A previous failure can remain after the device catches up, even when today's normal
         # schedule would skip a write. Clear it only from an online reading at the current policy.
-        if t["fail_count"] and t["state"] in ("heat", "cool"):
+        if (t["fail_count"] or t.get("retry_after")) and t["state"] in ("heat", "cool"):
             summer = is_summer(now.date(), cfg["summer_start_month"], cfg["summer_end_month"])
             wanted = setpoint(mode, summer, cfg)
             wanted = _clamped_policy_target(t, wanted)
@@ -332,7 +337,7 @@ class ClimateManager:
         # Automation switched on mid-stay for a guest who arrived on an earlier day: leave their temp.
         # A same-day booking (check-in is usually 3pm, guest often arrives at 8pm, booked after 3pm)
         # is not "mid-stay" — set occupied now.
-        if (t["last_mode"] is None and occupying and not t.get("last_reservation_id")
+        if (not pending and t["last_mode"] is None and occupying and not t.get("last_reservation_id")
                 and occupying["arrival_date"] != now.date().isoformat()):
             self._remember_occupied(t, occupying["id"])
             self.db.log("thermostat.adopted", f"{t['name']}: stay already under way, left as it is",
@@ -341,7 +346,7 @@ class ClimateManager:
         # This stay was already set (including the 3 hours before check-in). A settings save used to
         # clear last_mode and the next pass then switched occupied homes to cool and rewrote the
         # temperature. Never send mode or temperature again for a reservation we already handled.
-        if occupying and t.get("last_reservation_id") == occupying["id"]:
+        if not policy_changed and occupying and t.get("last_reservation_id") == occupying["id"]:
             if t["last_mode"] != "occupied" or not t["last_applied_at"]:
                 self._remember_occupied(t, occupying["id"])
                 self.db.log("thermostat.adopted", f"{t['name']}: stay already under way, left as it is",
@@ -354,16 +359,17 @@ class ClimateManager:
         in_season_mode = t["state"] == want_mode
         at_target = in_season_mode and took_effect(target_call(t, target, summer), t)
         vacant_drift = mode == "vacant" and not at_target
-        if not vacant_drift and not should_apply(mode, t["last_mode"], last_applied, now, cfg["vacant_reset_hour"],
+        if not policy_changed and not pending and not vacant_drift and not should_apply(mode, t["last_mode"], last_applied, now, cfg["vacant_reset_hour"],
                                                occupying["id"] if occupying else None, t.get("last_reservation_id")):
             return "skip"
 
-        # A limited setpoint can appear to drift again as the integration refreshes.
-        # Pace repeat writes while still correcting real drift after the retry interval.
-        if (vacant_drift and in_season_mode and target != wanted and t["last_mode"] == mode
+        # Any vacant setpoint or HVAC mode can appear to drift as HA refreshes.
+        # Pace repeat writes for the same occupancy state, not real transitions.
+        if (not policy_changed and vacant_drift and t["last_mode"] == mode
                 and last_applied and now < last_applied + timedelta(minutes=cfg["therm_retry_minutes"])):
             return "skip"
-        waiting = bool(t["retry_after"] and datetime.fromisoformat(t["retry_after"]) > now)
+        waiting = bool(t["retry_after"] and datetime.fromisoformat(t["retry_after"]) > now
+                       and (not pending or pending == policy))
 
         logged_limit = False
 
@@ -390,6 +396,11 @@ class ClimateManager:
         if not allow_write:
             return "skip"
 
+        self.db.set_setting(pending_key, policy)
+        # Persist the attempt window before contacting HA, including across a restart.
+        until = self.s.now() + timedelta(minutes=cfg["therm_retry_minutes"])
+        self.db.execute("UPDATE thermostats SET retry_after = ? WHERE id = ?",
+                        (until.astimezone(timezone.utc).isoformat(timespec="seconds"), t["id"]))
         t = await self._set_season_mode(t, want_mode)
         if t["state"] != want_mode:
             await self._failed(t, now, f"could not confirm {want_mode} mode; temperature command withheld")
@@ -400,31 +411,32 @@ class ClimateManager:
             self._recorded(t, mode, target, summer, already=True,
                            reservation_id=occupying["id"] if occupying else None)
             return "record"
+        error = None
         try:
             self._note_cloud_attempt(t["entity_id"])
             await self.ha.set_temperature(t["entity_id"], **call)
         except Exception as exc:
-            # Lyric often returns HTTP 500/429 on the POST even when Honeywell already applied the
-            # change (cancel → vacant on CC4). Re-read before counting a failure.
+            # A POST error can occur even when Honeywell applied the change.
+            error = str(exc) or type(exc).__name__
+        try:
             fresh = await self._verify_temperature(t["entity_id"], call, mode=want_mode)
-            if fresh is None or fresh.get("state") in OFFLINE_STATES or (fresh["state"] == want_mode and took_effect(call, fresh)):
-                self._recorded(t, mode, target, summer, already=False,
-                               reservation_id=occupying["id"] if occupying else None)
-                return "write"
-            await self._failed(t, now, str(exc) or type(exc).__name__)
-            return "skip"
-        fresh = await self._verify_temperature(t["entity_id"], call, mode=want_mode)
-        # Lyric refreshes the whole account after a set. A 429 makes every climate.* go
-        # unavailable; that is not proof this write failed.
+        except Exception:
+            fresh = None
         if fresh is None or fresh.get("state") in OFFLINE_STATES:
-            self._recorded(t, mode, target, summer, already=False,
-                           reservation_id=occupying["id"] if occupying else None)
+            # An offline or missing readback is neither success nor proof of failure.
+            # Retain the last confirmed policy and wait before another attempt.
+            until = self.s.now() + timedelta(minutes=cfg["therm_retry_minutes"])
+            self.db.execute("UPDATE thermostats SET retry_after = ? WHERE id = ?",
+                            (until.astimezone(timezone.utc).isoformat(timespec="seconds"), t["id"]))
+            self.db.log("thermostat.unconfirmed",
+                        f"{t['property_name']}: requested {target}° but readback unavailable; retry after {until.isoformat()}",
+                        level="warning", property_id=t["property_id"])
             return "write"
         if fresh["state"] != want_mode or not took_effect(call, fresh):
-            await self._failed(t, now, "the thermostat did not take the new temperature")
-            return "skip"
+            await self._failed(t, now, error or "the thermostat did not take the new temperature")
+            return "write"
         self._recorded(t, mode, target, summer, already=False,
-                       reservation_id=occupying["id"] if occupying else None)
+                       reservation_id=reservation_id)
         return "write"
 
     def _daily_slot_ready(self, now: datetime) -> bool:
@@ -617,6 +629,7 @@ class ClimateManager:
             "UPDATE thermostats SET last_mode = ?, last_applied_at = ?, fail_count = 0, last_error = NULL, "
             "retry_after = NULL, last_reservation_id = ? WHERE id = ?",
             (mode, self._stamp(), reservation_id if mode == "occupied" else None, t["id"]))
+        self.db.set_setting(f"thermostat_pending_policy:{t['entity_id']}", "")
         how = "already at" if already else "set to"
         self.db.log("thermostat.set",
                     f"{t['property_name']}: {mode} {'summer' if summer else 'winter'}, {how} {target}°",

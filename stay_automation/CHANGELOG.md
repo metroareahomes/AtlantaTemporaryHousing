@@ -1,3 +1,8 @@
+## 0.6.166
+
+- Pace all repeated vacant thermostat adjustments by the thermostat retry interval, including in-range setpoints and HVAC mode drift.
+- Log unavailable temperature readback as unconfirmed, defer retries, and only record success when the setting is observed.
+
 ## 0.6.145
 
 - Verify previously applied extension rates during the next regular pricing check without rewriting the calendar.
