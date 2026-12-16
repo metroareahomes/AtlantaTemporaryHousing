@@ -102,7 +102,10 @@ class StayTemperaturePauses:
             return False
         self.db.execute('INSERT OR IGNORE INTO thermostat_stay_pauses(reservation_id, source, reason, paused_at) VALUES(?, ?, ?, ?)',
                         (rid, source, reason, self.s.now().isoformat()))
-        self.db.log('thermostat.stay_paused', reason, reservation_id=rid)
+        home = self.db.one('SELECT p.id, p.name FROM properties p JOIN reservations r '
+                           'ON r.listing_id = p.hostaway_listing_id WHERE r.id=?', (rid,))
+        self.db.log('thermostat.stay_paused', reason, property_id=home['id'] if home else None,
+                    reservation_id=rid)
         return True
 
     async def flush_note_updates(self):

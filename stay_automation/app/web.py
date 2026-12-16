@@ -329,6 +329,13 @@ def dashboard_rows(syncer: Syncer, query: str = "", *, owner: str = "") -> list[
             if view["problem"]:
                 problems.append({"text": view["problem"], "action": view["action"]})
 
+        stay = current_stay(reservations, now)
+        daily_pause = (syncer.db.one("SELECT * FROM thermostat_stay_pauses WHERE reservation_id=?", (stay["id"],))
+                       if stay else None)
+        if stay and not daily_pause and syncer.db.one(
+                "SELECT 1 FROM thermostat_note_updates WHERE reservation_id=? AND synced_at IS NULL", (stay["id"],)):
+            daily_pause = {"source": "Automatic pause", "reason": "NTC is waiting to save in Hostaway."}
+
         rows.append({
             "id": prop["id"],
             "name": prop["name"],
@@ -352,6 +359,7 @@ def dashboard_rows(syncer: Syncer, query: str = "", *, owner: str = "") -> list[
             "problems": problems,
             "lock_automation": prop["lock_automation"],
             "climate": climate,
+            "daily_pause": daily_pause,
             "battery": min((l["battery"] for l in locks if l["battery"] is not None), default=None),
             "battery_low": any(l["battery"] is not None and l["battery"] < battery_limit for l in locks),
         })
@@ -1045,7 +1053,7 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
         where: list[str] = []
         args: list[Any] = []
         if selected_property is not None:
-            where.append("e.property_id = ?")
+            where.append("p.id = ?")
             args.append(selected_property)
         if q.strip():
             where.append("(IFNULL(p.name, '') LIKE ? OR e.message LIKE ? OR e.kind LIKE ?)")
@@ -1058,7 +1066,10 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
             where.append("e.kind = ?")
             args.append(kind)
         sql = ("SELECT e.*, p.name AS property FROM events e "
-               "LEFT JOIN properties p ON p.id = e.property_id ")
+               "LEFT JOIN reservations r ON e.kind = 'thermostat.stay_paused' "
+               "AND e.property_id IS NULL AND r.id = e.reservation_id "
+               "LEFT JOIN properties p ON p.id = e.property_id OR "
+               "(e.property_id IS NULL AND r.listing_id = p.hostaway_listing_id) ")
         if where:
             sql += "WHERE " + " AND ".join(where) + " "
         rows = db.query(sql + "ORDER BY e.id DESC LIMIT 300", tuple(args))

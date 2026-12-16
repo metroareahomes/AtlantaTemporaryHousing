@@ -684,3 +684,23 @@ def test_confirmed_number_in_wrong_mode_cannot_confirm_daily_target(cm):
     cm.ha.set_temperature=changed_mode
     queue_tick(cm, at('2030-06-13T10:00'))
     assert cm.db.one('SELECT result FROM thermostat_daily_checks')['result'] == 'unconfirmed'
+
+
+def test_manual_pause_visible_on_status_and_property_log(cm):
+    h = enable(cm)
+    cm.s.now = lambda: at('2030-06-13T09:30')
+    h.raw['guestNote'] = 'NTC'
+    cm.s.upsert_reservation(h.raw)
+    event = cm.db.one("SELECT * FROM events WHERE kind='thermostat.stay_paused'")
+    pid = cm.db.one("SELECT id FROM properties WHERE hostaway_listing_id=100")['id']
+    assert event['property_id'] == pid
+    client = TestClient(create_app(cm.s))
+    assert 'Daily temperature reset paused for this stay' in client.get('/?show=all').text
+    assert 'Daily temperature reset paused for this stay' in client.get('/properties').text
+    # Both new and historical pause entries should be visible in the filtered log.
+    assert 'NTC in Hostaway Guest Notes' in client.get(f'/events?property_id={pid}').text
+    cm.db.execute("UPDATE events SET property_id=NULL WHERE id=?", (event['id'],))
+    assert 'NTC in Hostaway Guest Notes' in client.get(f'/events?property_id={pid}').text
+    cm.s.now = lambda: at('2030-06-15T10:01')
+    assert 'Daily temperature reset paused for this stay' not in client.get('/?show=all').text
+    assert 'Daily temperature reset paused for this stay' not in client.get('/properties').text
