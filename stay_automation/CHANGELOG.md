@@ -1,3 +1,8 @@
+## 0.6.169
+
+- Manual-only Friday weekend offer for eligible Kurt homes. Two-night minimum on Friday through Sunday; two-bedroom rates capped at $85 Friday/Saturday, three/four-bedroom stays receive 25% off the two-night total with Saturday-first allocation.
+- Verify calendar changes and journal restoration of original rates and minimums at Friday 8 PM Eastern. Preserve later external updates and do not reapply a previously attempted listing.
+
 ## 0.6.168
 
 - Prioritize scheduled Thursday specials over pending cleanup and allow a delayed start while Thursday arrivals are still eligible and the scheduled end has not passed.

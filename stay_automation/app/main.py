@@ -27,6 +27,7 @@ from .property_sheet import PropertySheet
 from .sync import Syncer
 from .web import create_app
 from .pricing import PricingSimulator
+from .friday_special import restore_friday
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("stay")
@@ -174,6 +175,7 @@ def build():
             every(settings.lock_discovery_minutes, "lock_discovery", discover, db),
             every(LOCK_TICK_MINUTES, "lock_automation", locks.tick, db),
             every(CLIMATE_TICK_MINUTES, "thermostats", climate.tick, db),
+            every(0.25, "friday_special_cleanup", lambda: restore_friday(pricing), db),
             every(0.25, "thursday_special", pricing.tick_thursday_schedule, db),
             every(0.25, "monday_special", lambda: pricing.tick_thursday_schedule(weekday=0), db),
             every(1, "extension_pricing", syncer.extension_pricing.tick, db),

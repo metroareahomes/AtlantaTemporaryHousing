@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% set active = "friday-special" %}
+{% block body %}
+<div class="page-head"><h1>Friday Weekend Special · Kurt</h1></div>
+<section class="panel">
+<p>One-time special for Friday arrivals, ending Friday at 8 PM Eastern. All three nights must be confirmed vacant. Two-night minimum Friday, Saturday and Sunday.</p>
+<ul><li>Two bedrooms: Friday and Saturday each $85, or the lower existing rate.</li><li>Three or four bedrooms: 25% off combined Friday/Saturday rent, taken off Saturday first down to $10; any remainder off Friday. Sunday price is unchanged.</li></ul>
+<p>At 8 PM, original prices and minimum stays are restored if they still match the special; newer PriceLabs or staff changes are preserved. No weekly schedule is changed.</p>
+{% if valid and not running %}
+<form method="post" action="friday-special" class="stack">
+<input type="hidden" name="date" value="{{ date }}">
+<button name="action" value="preview">Preview eligible Kurt homes</button>
+<button name="action" value="apply">Apply Friday Weekend Special now</button>
+</form>
+{% elif not valid %}<p>Available only on Friday before 8 PM Eastern.</p>{% endif %}
+{% if running %}<p role="status">Running — refresh this page to see progress.</p>{% endif %}
+{% if report.error %}<p role="alert">{{ report.error }}</p>{% endif %}
+{% if report.running and not running %}<p role="alert">Previous run was interrupted. Previously attempted calendar writes are tracked for restoration.</p>{% endif %}
+</section>
+{% if report.rows %}
+<section class="panel">
+<h2>{{ "Application" if report.applying else "Preview" }} · {{ report.date }}</h2>
+<p>{{ report.rows|selectattr("status", "defined")|selectattr("status", "equalto", "Verified")|list|length }} verified · {{ report.rows|selectattr("status", "defined")|selectattr("status", "equalto", "Eligible")|list|length }} eligible · {{ report.rows|selectattr("status", "defined")|selectattr("status", "equalto", "Skipped")|list|length }} skipped · {{ report.rows|selectattr("status", "defined")|selectattr("status", "equalto", "Unverified")|list|length }} unverified</p>
+<div style="overflow-x:auto"><table><thead><tr><th>Property</th><th>Bedrooms</th><th>Status</th><th>Fri / Sat / Sun</th><th>Original minimums</th><th>Reason</th></tr></thead>
+<tbody>{% for row in report.rows %}<tr><td>{{ row.name }}</td><td>{{ row.beds|default("—") }}</td><td>{{ row.status|default("Checking") }}</td><td>{{ row.detail|default("—") }}</td><td>{{ row.minimums|default("—") }}</td><td>{{ row.reason|default("") }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endif %}
+{% endblock %}

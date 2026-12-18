@@ -26,6 +26,7 @@ from .extension_pricing import OWNERS as EXTENSION_OWNERS, SETTINGS_KEY as EXTEN
 from .extension_pricing import read_settings as extension_rules, validate_settings as validate_extension_rules
 from .extension_report import report_rows as extension_report_rows
 from .booking_report import report_window, thursday_bookings
+from .friday_special import apply_friday, REPORT_KEY as FRIDAY_REPORT_KEY
 from .climate import (
     DEFAULTS as CLIMATE_DEFAULTS, LABELS as CLIMATE_LABELS, RANGES as CLIMATE_RANGES,
     VERIFY_GRACE_SECONDS, is_summer, occupancy, occupying_reservation, setpoint, took_effect,
@@ -381,6 +382,7 @@ SETTING_LABELS = {
 
 def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, *, pricing=None) -> FastAPI:
     booking_report_task = None
+    friday_task = None
 
     @asynccontextmanager
     async def app_lifespan(app):
@@ -392,6 +394,10 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
                     booking_report_task.cancel()
                     with suppress(asyncio.CancelledError):
                         await booking_report_task
+                if friday_task is not None and not friday_task.done():
+                    friday_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await friday_task
 
     app = FastAPI(lifespan=app_lifespan, docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -1498,6 +1504,28 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
                         start=snapshot.get("start", start), end=snapshot.get("end", end),
                         report=snapshot.get("report"), error=error, running=running)
         response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/friday-special", response_class=HTMLResponse)
+    @app.post("/friday-special", response_class=HTMLResponse)
+    async def friday_special_page(request: Request):
+        nonlocal friday_task
+        now = syncer.now().astimezone(PRICING_TZ)
+        date = now.date().isoformat()
+        valid = now.weekday() == 4 and now.hour < 20
+        running = friday_task is not None and not friday_task.done()
+        if request.method == 'POST':
+            form = await request.form()
+            if not valid or form.get('date') != date:
+                raise HTTPException(400, 'The Friday special can only be started before 8 PM Friday Eastern.')
+            if not running:
+                friday_task = asyncio.create_task(apply_friday(
+                    pricing, date, applying=form.get('action') == 'apply'))
+            return RedirectResponse('friday-special', status_code=303)
+        report = json.loads(db.get_setting(FRIDAY_REPORT_KEY, '{}'))
+        response = page(request, 'friday_special.html', report=report, date=date,
+                        valid=valid, running=running)
+        response.headers['Cache-Control'] = 'no-store'
         return response
 
     @app.get("/thursday-special", response_class=HTMLResponse)
