@@ -1,4 +1,4 @@
-"""Keep Thanksgiving and Christmas turnovers off the Hostaway calendar."""
+"""Keep Thanksgiving, Christmas and New Year’s Day turnovers off the Hostaway calendar."""
 from datetime import date
 
 from httpx import HTTPError
@@ -16,7 +16,7 @@ DELETE_CHANGE = "DELETE FROM holiday_calendar_changes WHERE listing_id=? AND nig
 
 
 def is_holiday(day):
-    return (day.month, day.day) == (12, 25) or (
+    return (day.month, day.day) in ((1, 1), (12, 25)) or (
         day.month == 11 and day == next_us_thanksgiving(day)
     )
 
