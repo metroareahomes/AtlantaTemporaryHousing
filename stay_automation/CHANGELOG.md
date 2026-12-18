@@ -1,3 +1,9 @@
+## 0.6.168
+
+- Prioritize scheduled Thursday specials over pending cleanup and allow a delayed start while Thursday arrivals are still eligible and the scheduled end has not passed.
+- Record owner-level run starts, results, and missed starts in the Activity log.
+- Retire expired special records without writing historical calendar dates; restore any still-current dates with read-back verification.
+
 ## 0.6.167
 
 - Display reservation-scoped daily temperature pauses on Today as well as Properties.

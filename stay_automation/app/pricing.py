@@ -437,9 +437,15 @@ class PricingSimulator:
 
     async def tick_thursday_schedule(self, *, weekday=3):
         local = self.s.now().astimezone(TZ)
-        await self.restore_ended_specials(local, weekday=weekday)
+        # A slow restoration must not consume the scheduled start minute.
+        # Preserve Monday's cleanup-before-refresh ordering (a failed initial
+        # write must be reconciled before its refresh).
+        if weekday == 0:
+            await self.restore_ended_specials(local, weekday=weekday)
         for owner in ('Mike', 'Kurt'):
             await self.run_due_thursday_schedule(local, owner, weekday=weekday)
+        if weekday == 3:
+            await self.restore_ended_specials(self.s.now().astimezone(TZ), weekday=weekday)
 
     async def run_due_thursday_schedule(self, local, owner, *, weekday=3):
         special_day = "thursday" if weekday == 3 else "monday"
@@ -447,8 +453,29 @@ class PricingSimulator:
         phase = monday_phase(local, config) if weekday == 0 else None
         if not config.get('enabled'):
             return
-        if weekday == 3 and (local.weekday() != 3 or config['clock'] != local.strftime('%H:%M')):
-            return
+        if weekday == 3:
+            if local.weekday() != 3:
+                return
+            start_minute = minutes(config['clock'])
+            current_minute = minutes(local.strftime('%H:%M'))
+            deadline = 24 * 60
+            if config.get('end_day') == 'Thursday':
+                deadline = minutes(config['end_clock'])
+            if current_minute < start_minute:
+                return
+            if current_minute >= deadline:
+                run_key = f'thursday_special_last_run:{owner}'
+                missed_key = f'thursday_special_missed:{owner}'
+                run_date = local.date().isoformat()
+                missed = f"{run_date}:{config['clock']}"
+                if (self.db.get_setting(run_key) != run_date
+                        and self.db.get_setting(missed_key) != missed):
+                    self.db.set_setting(missed_key, missed)
+                    self.db.log('pricing.thursday_special',
+                                f'{owner}: Thursday Special missed {run_date} scheduled start '
+                                f"at {config['clock']} Eastern; no discounts sent.",
+                                level='warning')
+                return
         if weekday == 0 and not phase:
             return
         date = local.date()
@@ -458,6 +485,8 @@ class PricingSimulator:
         if self._lock.locked() or self.db.get_setting(f'{special_day}_special_last_run:{owner}') == run_date:
             return
         self.db.set_setting(f'{special_day}_special_last_run:{owner}', run_date)
+        event_kind = f'pricing.{special_day}_special'
+        self.db.log(event_kind, f'{owner}: {special_day.title()} Special run started for {run_date}.')
         form = FormData([
             ('special_owner', config['owner']), ('special_discount', config['discount']),
             ('special_floor', config['floor']),
@@ -468,8 +497,21 @@ class PricingSimulator:
                              else self.apply_selected_special(form, weekday=weekday))
         except ValueError as exc:
             reports = [str(exc)]
+        except Exception as exc:
+            self.db.log(event_kind, f'{owner}: {special_day.title()} Special run failed '
+                        f'for {run_date} ({type(exc).__name__}); check the calendar.',
+                        level='error')
+            raise
         for report in reports:
-            self.db.log(f'pricing.{special_day}_special', report)
+            self.db.log(event_kind, report)
+        verified = sum('Verified in Hostaway' in report for report in reports)
+        skipped = sum(': Skipped;' in report for report in reports)
+        no_qualifiers = reports == ['No homes qualified']
+        unverified = 0 if no_qualifiers else len(reports) - verified - skipped
+        self.db.log(event_kind, f'{owner}: {special_day.title()} Special run completed for {run_date}: '
+                    f'{verified} verified, {skipped} skipped, {unverified} unsuccessful/unverified.'
+                    + (' No homes qualified.' if no_qualifiers else ''),
+                    level='warning' if unverified else 'info')
 
     async def apply_selected_special(self, form, *, weekday=3, retry_closed=False):
         special_day = "Thursday" if weekday == 3 else "Monday"
@@ -652,6 +694,7 @@ class PricingSimulator:
                 "json_extract(value, '$.status') IN ('verified', 'attempted')",
                 (prefix + '*', latest_start.isoformat()),
             )
+            today_iso = local.date().isoformat()
             for entry in records:
                 if local.timestamp() < self._cleanup_retry_at.get(entry['key'], 0):
                     continue
@@ -673,13 +716,27 @@ class PricingSimulator:
                         and (local.date(), local.strftime('%H:%M')) < (end_date, end_clock)):
                     continue
                 listing_id = record['listing_id']
+                # Historical nights cannot affect a future booking. Do not keep
+                # issuing calendar writes to expired dates; keep the original
+                # record for audit. A still-bookable remainder must be restored.
+                pending = [item for item in record['requested'] if item['startDate'] >= today_iso]
+                if not pending:
+                    self._cleanup_retry_at.pop(entry['key'], None)
+                    record['status'] = 'closed'
+                    record['cleanup_result'] = 'expired_dates_not_rewritten'
+                    self.db.set_setting(entry['key'], json.dumps(record))
+                    self.db.log(f'pricing.{special_day.lower()}_special',
+                                f'Listing {listing_id}: {special_day} Special expired; '
+                                'historical dates left unchanged.')
+                    continue
+                read_start = max(start, today_iso)
                 stage = 'reading the calendar'
                 try:
-                    calendar = await self.s.hostaway.pricing_calendar(listing_id, start, record['end'])
+                    calendar = await self.s.hostaway.pricing_calendar(listing_id, read_start, record['end'])
                     current = {row['date']: row for row in calendar}
                     original = {row['date']: row for row in record['before']}
                     updates = []
-                    for item in record['requested']:
+                    for item in pending:
                         date = item['startDate']
                         day = current[date]
                         before = original[date]
@@ -707,7 +764,7 @@ class PricingSimulator:
                         await self.s.hostaway.apply_calendar_intervals(listing_id, batch)
                         stage = 'verifying restored calendar values'
                         after = {day['date']: day for day in await self.s.hostaway.pricing_calendar(
-                            listing_id, start, record['end']
+                            listing_id, read_start, record['end']
                         )}
                         for item in batch:
                             day = after[item['startDate']]

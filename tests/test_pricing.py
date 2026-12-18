@@ -575,3 +575,114 @@ def test_monday_special_discounts_three_vacant_nights_and_is_independent(syncer,
     assert [item['minimumStay'] for item in live.values()] == [2, 2, 2]
     run(service.tick_thursday_schedule(weekday=0))
     assert len(writes) == (6 if first_rate == 50 else 4)
+
+
+def test_thursday_due_run_precedes_cleanup_and_recovers_delayed_start(syncer):
+    from starlette.datastructures import FormData
+
+    service = PricingSimulator(syncer)
+    thursday = FRIDAY - timedelta(days=1)
+    form = FormData({'special_time': '14:00', 'special_enabled': 'on',
+                     'special_owner': 'Kurt', 'special_discount': '30',
+                     'special_floor': '120'})
+    service.save_thursday_schedule(form)
+    calls = []
+
+    async def apply(form):
+        calls.append('apply')
+        return ['Home: Verified in Hostaway — $10; Thursday minimum 3 nights']
+
+    async def cleanup(local, *, weekday):
+        calls.append('cleanup')
+
+    service.apply_selected_special = apply
+    service.restore_ended_specials = cleanup
+    syncer.now = lambda: thursday + timedelta(hours=4)
+    run(service.tick_thursday_schedule())
+    assert calls == ['apply', 'cleanup']
+    run(service.tick_thursday_schedule())
+    assert calls == ['apply', 'cleanup', 'cleanup']
+    messages = [row['message'] for row in syncer.db.query(
+        "SELECT message FROM events WHERE kind='pricing.thursday_special'")]
+    assert any('Kurt: Thursday Special run started' in message for message in messages)
+    assert any('1 verified, 0 skipped, 0 unsuccessful' in message for message in messages)
+
+
+@pytest.mark.parametrize('end_clock,delay', [('14:03', 3), ('15:00', 60)])
+def test_thursday_missed_or_ended_start_is_logged_once(syncer, end_clock, delay):
+    from starlette.datastructures import FormData
+
+    service = PricingSimulator(syncer)
+    service.save_thursday_schedule(FormData({
+        'special_time': '14:00', 'special_enabled': 'on', 'special_owner': 'Kurt',
+        'special_discount': '30', 'special_floor': '120', 'special_end_day': 'Thursday',
+        'special_end': end_clock,
+    }))
+    thursday = FRIDAY - timedelta(days=1)
+    syncer.now = lambda: thursday + timedelta(minutes=delay)
+
+    async def apply(form):
+        pytest.fail('Expired scheduled start must not apply discounts')
+
+    service.apply_selected_special = apply
+    run(service.tick_thursday_schedule())
+    run(service.tick_thursday_schedule())
+    messages = syncer.db.query("SELECT message FROM events WHERE kind='pricing.thursday_special'")
+    assert len(messages) == 1
+    assert 'Special missed' in messages[0]['message']
+
+
+@pytest.mark.parametrize('weekday,dates', [(3, ['2030-06-13','2030-06-14','2030-06-15']),
+                                          (0, ['2030-06-10','2030-06-11','2030-06-12'])])
+def test_expired_special_cleanup_does_not_write_historical_dates(syncer, weekday, dates):
+    service = PricingSimulator(syncer)
+    syncer.now = lambda: datetime(2030, 6, 17, 18, tzinfo=TZ)
+    prefix = 'pricing_wright_trial' if weekday == 3 else 'pricing_monday_special'
+    key = f'{prefix}_301_{dates[0]}'
+    record = {'status': 'attempted', 'owner': 'Kurt', 'listing_id': 301,
+              'start': dates[0], 'end': dates[-1],
+              'before': [{'date': d, 'current': '200', 'minimum_stay': 1} for d in dates],
+              'requested': [{'startDate': dates[0], 'endDate': dates[0], 'price': 10, 'minimumStay': 3}]}
+    syncer.db.set_setting(key, json.dumps(record))
+
+    async def no_calendar(*args):
+        pytest.fail('Historical calendar must not be read or rewritten')
+
+    syncer.hostaway.pricing_calendar = no_calendar
+    syncer.hostaway.apply_calendar_intervals = no_calendar
+    run(service.restore_ended_specials(syncer.now(), weekday=weekday))
+    closed = json.loads(syncer.db.get_setting(key))
+    assert closed['status'] == 'closed'
+    assert closed['cleanup_result'] == 'expired_dates_not_rewritten'
+    assert closed['before'] == record['before']
+
+
+def test_partial_expired_cleanup_only_restores_current_dates(syncer):
+    service = PricingSimulator(syncer)
+    syncer.now = lambda: FRIDAY
+    dates = ['2030-06-13','2030-06-14','2030-06-15']
+    key = f'pricing_wright_trial_301_{dates[0]}'
+    record = {'status': 'attempted', 'owner': 'Kurt', 'listing_id': 301,
+              'start': dates[0], 'end': dates[-1],
+              'before': [{'date': d, 'current': '200', 'minimum_stay': 1} for d in dates],
+              'requested': [{'startDate': dates[0], 'endDate': dates[0], 'price': 10, 'minimumStay': 3},
+                            {'startDate': dates[1], 'endDate': dates[1], 'price': 100}]}
+    syncer.db.set_setting(key, json.dumps(record))
+    live = [day(dates[1], price=100), day(dates[2], price=200)]
+    writes = []
+
+    async def calendar(lid, start, end):
+        assert (lid, start, end) == (301, dates[1], dates[2])
+        return live
+
+    async def write(lid, batch):
+        writes.extend(batch)
+        assert len(batch) == 1
+        assert batch[0]['startDate'] == dates[1]
+        live[0]['price'] = batch[0]['price']
+
+    syncer.hostaway.pricing_calendar = calendar
+    syncer.hostaway.apply_calendar_intervals = write
+    run(service.restore_ended_specials(syncer.now(), weekday=3))
+    assert writes == [{'startDate': dates[1], 'endDate': dates[1], 'price': 200}]
+    assert json.loads(syncer.db.get_setting(key))['status'] == 'closed'
