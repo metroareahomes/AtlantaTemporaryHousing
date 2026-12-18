@@ -49,6 +49,32 @@ def save_report(p, report):
     p.db.set_setting(REPORT_KEY, json.dumps(report))
 
 
+def thursday_reconciliation(calendar, record):
+    """Undo only an identifiable prior Thursday write, never a newer rate."""
+    original = {d['date']: d for d in record['before']}
+    current = {d['date']: d.copy() for d in calendar}
+    updates = []
+    for item in record['requested']:
+        date = item['startDate']
+        if date not in current:
+            continue  # Thursday is historical.
+        day, before = current[date], original[date]
+        changes = {}
+        if 'price' in item:
+            written = item['price']
+            prior = record.get('prior_prices', {}).get(date, written)
+            if (not equal(day, 'price', before['current'])
+                    and any(equal(day, 'price', v) for v in (written, prior))):
+                changes['price'] = float(money(before['current']))
+        if ('minimumStay' in item and equal(day, 'minimumStay', item['minimumStay'])
+                and not equal(day, 'minimumStay', before['minimum_stay'])):
+            changes['minimumStay'] = int(before['minimum_stay'])
+        if changes:
+            day.update(changes)
+            updates.append({'startDate': date, 'endDate': date, **changes})
+    return list(current.values()), updates
+
+
 async def apply_friday(p, expected_date, *, applying=False):
     now = p.s.now().astimezone(TZ)
     start = now.date().isoformat()
@@ -57,6 +83,9 @@ async def apply_friday(p, expected_date, *, applying=False):
         raise ValueError('Available only on the previewed Friday before 8 PM Eastern')
     end = (now.date() + timedelta(days=2)).isoformat()
     report = {'date': start, 'expiry': expiry.isoformat(), 'running': True, 'applying': applying, 'rows': []}
+    old_report = json.loads(p.db.get_setting(REPORT_KEY, '{}'))
+    prior_rows = {str(r['listing']): r for r in old_report.get('rows', [])
+                  if old_report.get('date') == start and r.get('status') == 'Verified'}
     save_report(p, report)
     try:
         async with p._lock:
@@ -73,13 +102,16 @@ async def apply_friday(p, expected_date, *, applying=False):
                 try:
                     if p.s.now().astimezone(TZ) >= expiry:
                         raise ValueError('Promotion window ended')
-                    if p.db.get_setting(key, ''):
+                    previous = json.loads(p.db.get_setting(key, '{}'))
+                    if previous:
+                        if previous.get('status') == 'verified' and str(lid) in prior_rows:
+                            row.update(prior_rows[str(lid)], reason='Previously verified; not rewritten')
+                            continue
                         raise ValueError('Already attempted; duplicate write prevented')
-                    # Do not compound an active Thursday discount or interfere with restoration.
                     thursday = (now.date() - timedelta(days=1)).isoformat()
-                    other = json.loads(p.db.get_setting(f'pricing_wright_trial_{lid}_{thursday}', '{}'))
-                    if other.get('status') in ('attempted', 'verified'):
-                        raise ValueError('Overlapping Thursday promotion not yet restored')
+                    other_key = f'pricing_wright_trial_{lid}_{thursday}'
+                    other = json.loads(p.db.get_setting(other_key, '{}'))
+                    overlapping = other.get('status') in ('attempted', 'verified')
                     cal = sorted(await p.s.hostaway.pricing_calendar(lid, start, end), key=lambda d:d['date'])
                     if len(cal) != 3 or any(vacancy_issue(d) for d in cal):
                         raise ValueError('All three nights must be confirmed vacant')
@@ -91,7 +123,8 @@ async def apply_friday(p, expected_date, *, applying=False):
                         raise ValueError('Bedroom count unavailable')
                     beds = int(raw)
                     row['beds'] = beds
-                    rates, proposed = weekend_rates(cal, beds)
+                    baseline, _ = thursday_reconciliation(cal, other) if overlapping else (cal, [])
+                    rates, proposed = weekend_rates(baseline, beds)
                     row['detail'] = ' / '.join(f'${a:.2f} → ${b:.2f}' for a,b in zip(rates, proposed))
                     row['minimums'] = [d['minimumStay'] for d in cal]
                     if not applying:
@@ -101,6 +134,23 @@ async def apply_friday(p, expected_date, *, applying=False):
                         raise ValueError('Promotion window ended')
                     # A fresh read prevents applying an old price or discounting a newly booked home.
                     cal = sorted(await p.s.hostaway.pricing_calendar(lid, start, end), key=lambda d:d['date'])
+                    if overlapping:
+                        # Check eligibility against fresh live values before superseding.
+                        baseline, updates = thursday_reconciliation(cal, other)
+                        weekend_rates(baseline, beds)
+                        if updates:
+                            await p.s.hostaway.apply_calendar_intervals(lid, updates)
+                            cal = sorted(await p.s.hostaway.pricing_calendar(lid, start, end), key=lambda d:d['date'])
+                            actual = {d['date']: d for d in cal}
+                            if any(not equal(actual[u['startDate']], k, v) for u in updates
+                                   for k,v in u.items() if k in ('price','minimumStay')):
+                                raise ValueError('Thursday reconciliation could not be verified')
+                        # Close only this listing's overlapping journal, not the schedule.
+                        other['status'] = 'closed'
+                        other['cleanup_result'] = 'superseded_by_verified_friday_reconciliation'
+                        p.db.set_setting(other_key, json.dumps(other))
+                        p.db.log(KIND, f'{name}: Prior Thursday record reconciled; {len(updates)} remaining calendar dates restored.')
+                        row['reason'] = 'Thursday record reconciled'
                     rates, proposed = weekend_rates(cal, beds)
                     row['detail'] = ' / '.join(f'${a:.2f} → ${b:.2f}' for a,b in zip(rates, proposed))
                     row['minimums'] = [d['minimumStay'] for d in cal]
