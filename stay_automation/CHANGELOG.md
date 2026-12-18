@@ -1,3 +1,6 @@
+## 0.6.171
+- Include New Year’s Day (January 1) in the holiday turnover blocker for both owners, preserving Thanksgiving and Christmas Day protections.
+
 ## 0.6.170
 - Reconcile stale/overlapping Thursday calendar records for eligible Friday homes; restore only values matching Thursday writes, preserve newer values, and leave already-verified Friday homes unchanged.
 
