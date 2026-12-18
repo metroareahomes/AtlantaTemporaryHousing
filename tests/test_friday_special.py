@@ -95,3 +95,43 @@ def test_friday_offer_page_is_manual_and_kurt_only(syncer):
     assert 'Friday Weekend Special · Kurt' in response.text
     assert 'Apply Friday Weekend Special now' in response.text
     assert '8 PM Eastern' in response.text
+
+
+@pytest.mark.parametrize('current,expected_restore', [(200,False),(150,True),(210,False)])
+def test_thursday_overlap_is_reconciled(syncer,current,expected_restore):
+    syncer.now = lambda: datetime(2030,6,14,10,tzinfo=TZ)
+    syncer.db.execute("INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES(301,'Kurt home','Kurt')")
+    live = calendar((current,100,150), (2,2,3))
+    key = 'pricing_wright_trial_301_2030-06-13'
+    syncer.db.set_setting(key,json.dumps({
+        'status':'verified','before':[{'date':'2030-06-13','current':100,'minimum_stay':2},
+            {'date':'2030-06-14','current':200,'minimum_stay':2}],
+        'requested':[{'startDate':'2030-06-13','price':10,'minimumStay':3},
+                     {'startDate':'2030-06-14','price':150}]}))
+    writes = []
+    async def read(lid,start,end):
+        return [dict(d) for d in live if start <= d['date'] <= end]
+    async def details(lid):
+        return {'id':lid,'currencyCode':'USD','bedroomsNumber':3}
+    async def write(lid,updates):
+        writes.extend(updates)
+        for u in updates:
+            next(d for d in live if d['date']==u['startDate']).update(
+                {k:v for k,v in u.items() if k in ('price','minimumStay')})
+    syncer.hostaway.pricing_calendar = read
+    syncer.hostaway.listing_details = details
+    syncer.hostaway.apply_calendar_intervals = write
+    p = PricingSimulator(syncer)
+    preview = run(apply_friday(p,'2030-06-14'))
+    assert preview['rows'][0]['status'] == 'Eligible'
+    assert not writes and json.loads(syncer.db.get_setting(key))['status']=='verified'
+    report = run(apply_friday(p,'2030-06-14',applying=True))
+    assert report['rows'][0]['status']=='Verified'
+    assert json.loads(syncer.db.get_setting(key))['status']=='closed'
+    baseline = 200 if expected_restore else current
+    assert live[0]['price']==baseline
+    assert live[1]['price']==100-(baseline+100)*.25
+    assert any(u.get('price')==200 and u['startDate']=='2030-06-14' for u in writes)==expected_restore
+    count = len(writes)
+    again = run(apply_friday(p,'2030-06-14',applying=True))
+    assert len(writes)==count and again['rows'][0]['status']=='Verified'
