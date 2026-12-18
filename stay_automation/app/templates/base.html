@@ -23,7 +23,7 @@
         <a href=".{{ owner_query }}" {{ 'aria-current=page' if active == 'status' }}>Today</a>
         <a href="properties{{ owner_query }}" {{ 'aria-current=page' if active == 'properties' }}>Properties</a>
         <a href="market-search" {{ 'aria-current=page' if active == 'market-search' }}>Market Search</a>
-        <details class="menu {{ 'on' if active in ['extension-preview', 'turnover-rules', 'extension-pricing', 'monthly-discount-savings', 'monday-special', 'thursday-special'] }}">
+        <details class="menu {{ 'on' if active in ['extension-preview', 'turnover-rules', 'extension-pricing', 'monthly-discount-savings', 'monday-special', 'thursday-special', 'friday-special'] }}">
           <summary>Bookings</summary>
           <div class="menu-panel">
             <a href="extension-preview{{ owner_query }}" {{ 'aria-current=page' if active == 'extension-preview' }}>Who’s extending?</a>
@@ -33,6 +33,7 @@
             <div class="menu-label">Weekly specials</div>
             <a href="monday-special{{ owner_query }}" {{ 'aria-current=page' if active == 'monday-special' }}>Monday Special</a>
             <a href="thursday-special{{ owner_query }}" {{ 'aria-current=page' if active == 'thursday-special' }}>Thursday Special</a>
+            <a href="friday-special" {{ 'aria-current=page' if active == 'friday-special' }}>Friday Weekend Special · Kurt</a>
             <div class="menu-label">Booking websites</div>
             <a href="https://atlantatemporaryhousing.com/" target="_blank" rel="noopener noreferrer">Direct booking website</a>
             <a href="https://extend.atlantatemporaryhousing.com/extend/kurt" target="_blank" rel="noopener noreferrer">Extend My Stay (QR) · Kurt</a>
