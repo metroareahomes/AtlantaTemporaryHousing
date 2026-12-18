@@ -51,7 +51,7 @@
 <label>End day <select name="special_end_day">
 {% for day in end_days %}<option {{ 'selected' if day == special.get('special_end_day', schedule.end_day|default('Monday')) }}>{{ day }}</option>{% endfor %}
 </select></label>
-<p>If the app misses the selected start minute, that week’s run is skipped.</p>
+<p>If the app starts late, the special can still run once on Thursday after the selected start time and before its scheduled end. No new Thursday-arrival discounts are started on Friday or later.</p>
 {% else %}
 <label>Start Sunday (Eastern) <input type="time" name="special_start" value="{{ special.get('special_start', schedule.clock|default('12:00')) }}"></label>
 {% endif %}
