@@ -548,6 +548,8 @@ class PricingSimulator:
             today = local.date()
             config = self.thursday_schedule(owner, weekday=weekday)
             phase = monday_phase(local, config) if weekday == 0 else None
+            if bulk and owner and config.get('enabled') is False:
+                raise ValueError('The special schedule is disabled. No updates were sent.')
             special_day = 'Thursday' if weekday == 3 else 'Monday'
             if weekday == 3 and today.weekday() != 3:
                 raise ValueError('The live Wright trial can be run on Thursday Eastern time')
@@ -603,6 +605,9 @@ class PricingSimulator:
             if error:
                 raise ValueError(error)
             current = self.s.now().astimezone(TZ)
+            # Staff may disable the schedule while this listing is being read.
+            if bulk and owner and self.thursday_schedule(owner, weekday=weekday).get('enabled') is False:
+                raise ValueError('The special schedule is disabled. No updates were sent.')
             if (current.date() != today
                 or (weekday == 0 and monday_phase(current, config) != phase)
                 or (weekday == 3 and bulk and config.get('end_day') == 'Thursday'
@@ -642,6 +647,8 @@ class PricingSimulator:
                 if vacancy_issue(arrival) is not None:
                     verification_detail = 'Hostaway no longer confirmed the arrival night was available.'
                     raise ValueError
+                if bulk and owner and self.thursday_schedule(owner, weekday=weekday).get('enabled') is False:
+                    raise ValueError('The special schedule was disabled during this update')
                 arrival_price = intervals[0]['price']
                 await self.s.hostaway.apply_calendar_intervals(listing_id, [
                     {'startDate': start, 'endDate': start, 'price': arrival_price},
@@ -656,6 +663,8 @@ class PricingSimulator:
                     )
                     raise ValueError
                 if len(intervals) > 1:
+                    if bulk and owner and self.thursday_schedule(owner, weekday=weekday).get('enabled') is False:
+                        raise ValueError('The special schedule was disabled during this update')
                     await self.s.hostaway.apply_calendar_intervals(listing_id, intervals[1:])
                 after = await self.s.hostaway.pricing_calendar(listing_id, start, end)
                 actual = {day['date']: day for day in after}
@@ -680,7 +689,14 @@ class PricingSimulator:
             return ', '.join(f"{item['startDate']} at ${item['price']:.2f}" for item in intervals)
 
 
-    async def restore_ended_specials(self, local, *, weekday):
+    async def restore_disabled_special(self, owner, *, weekday):
+        # The save request starts cleanup immediately; the recurring tick also
+        # checks disabled schedules so a busy lock, restart or API failure
+        # cannot leave a discount stranded.
+        if self.thursday_schedule(owner, weekday=weekday).get('enabled') is False:
+            await self.restore_ended_specials(self.s.now().astimezone(TZ), weekday=weekday, owner=owner)
+
+    async def restore_ended_specials(self, local, *, weekday, owner=None):
         if self._lock.locked():
             return
         prefix = 'pricing_wright_trial_' if weekday == 3 else 'pricing_monday_special_'
@@ -700,7 +716,12 @@ class PricingSimulator:
                     continue
                 record = json.loads(entry['value'])
                 start = record['start']
+                if owner is not None and record.get('owner') != owner:
+                    continue
                 config = schedules.get(record.get('owner'), {})
+                disabled = config.get('enabled') is False
+                if owner is not None and not disabled:
+                    continue
                 if weekday == 3:
                     offset = THURSDAY_END_DAYS.index(config.get('end_day', 'Monday'))
                     end_clock = config.get('end_clock', THURSDAY_END)
@@ -712,7 +733,7 @@ class PricingSimulator:
                     item['startDate'] == record['end'] and money(item['price']) < money(record['before'][-1]['current'])
                     for item in record['requested']
                 )
-                if (record['status'] == 'verified' and not obsolete_allocation
+                if (record['status'] == 'verified' and not obsolete_allocation and not disabled
                         and (local.date(), local.strftime('%H:%M')) < (end_date, end_clock)):
                     continue
                 listing_id = record['listing_id']
@@ -775,7 +796,9 @@ class PricingSimulator:
                     self._cleanup_retry_at.pop(entry['key'], None)
                     record['status'] = 'closed'
                     self.db.set_setting(entry['key'], json.dumps(record))
-                    self.db.log(f'pricing.{special_day.lower()}_special', f'Listing {listing_id}: {special_day} Special ended.')
+                    self.db.log(f'pricing.{special_day.lower()}_special',
+                                 f'Listing {listing_id}: {special_day} Special ended.'
+                                 + (' Schedule disabled; calendar restoration verified.' if disabled else ''))
                 except Exception as exc:
                     self._cleanup_retry_at[entry['key']] = self.s.now().timestamp() + 300
                     status = re.match(r"^(?:GET|PUT) /[^ ]+: (HTTP [0-9]{3})", str(exc))

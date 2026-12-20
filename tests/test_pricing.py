@@ -686,3 +686,151 @@ def test_partial_expired_cleanup_only_restores_current_dates(syncer):
     run(service.restore_ended_specials(syncer.now(), weekday=3))
     assert writes == [{'startDate': dates[1], 'endDate': dates[1], 'price': 200}]
     assert json.loads(syncer.db.get_setting(key))['status'] == 'closed'
+
+
+@pytest.mark.parametrize('weekday,now', [
+    (0, datetime(2030, 6, 9, 16, tzinfo=TZ)),   # Sunday, before Monday arrival
+    (0, datetime(2030, 6, 10, 8, tzinfo=TZ)),   # Monday, after PriceLabs refresh
+    (3, datetime(2030, 6, 13, 15, tzinfo=TZ)),  # Thursday during active special
+])
+def test_disabling_schedule_immediately_restores_only_that_owner(syncer, weekday, now):
+    from starlette.datastructures import FormData
+
+    syncer.now = lambda: now
+    service = PricingSimulator(syncer)
+    start = (FRIDAY - timedelta(days=4 if weekday == 0 else 1)).date()
+    dates = [(start + timedelta(days=i)).isoformat() for i in range(3)]
+    prefix = 'pricing_wright_trial' if weekday == 3 else 'pricing_monday_special'
+    special = 'thursday' if weekday == 3 else 'monday'
+    live, keys, forms, writes = {}, {}, {}, []
+    for lid, owner in [(301, 'Kurt'), (302, 'Mike')]:
+        form = {'special_owner': owner, 'special_enabled': 'on',
+                'special_discount': '20', 'special_floor': '100',
+                'special_start': '12:00', 'special_time': '14:00',
+                'special_end': '17:00', 'special_end_day': 'Thursday'}
+        forms[owner] = form
+        service.save_thursday_schedule(FormData(form), weekday=weekday)
+        key = keys[owner] = f'{prefix}_{lid}_{dates[0]}'
+        record = {'status': 'verified', 'owner': owner, 'listing_id': lid,
+                  'start': dates[0], 'end': dates[-1],
+                  'before': [{'date': d, 'current': '200', 'minimum_stay': 2} for d in dates],
+                  'requested': [{'startDate': dates[0], 'endDate': dates[0], 'price': 10, 'minimumStay': 3},
+                                {'startDate': dates[1], 'endDate': dates[1], 'price': 150}]}
+        syncer.db.set_setting(key, json.dumps(record))
+        live[lid] = {dates[0]: day(dates[0], price=10, minimumStay=3),
+                     dates[1]: day(dates[1], price=150),
+                     dates[2]: day(dates[2], price=200)}
+    # A newer external calendar adjustment must not be overwritten.
+    if weekday == 0 and now.weekday() == 0:
+        live[301][dates[1]]['price'] = 275
+    reservations = syncer.db.query('SELECT * FROM reservations')
+
+    async def calendar(lid, begin, end):
+        return [value.copy() for d, value in live[lid].items() if begin <= d <= end]
+
+    async def write(lid, intervals):
+        writes.append((lid, intervals))
+        for item in intervals:
+            live[lid][item['startDate']].update({k: v for k, v in item.items() if k in ('price', 'minimumStay')})
+
+    syncer.hostaway.pricing_calendar = calendar
+    syncer.hostaway.apply_calendar_intervals = write
+    client = TestClient(create_app(syncer, pricing=service))
+    form = {k: v for k, v in forms['Kurt'].items() if k != 'special_enabled'}
+    response = client.post(f'/{special}-special?owner=Kurt',
+                           data={**form, 'special_action': 'save_schedule'}, follow_redirects=False)
+    assert response.status_code == 303
+    assert 'restoring' in response.headers['location']
+    assert service.thursday_schedule('Kurt', weekday=weekday)['enabled'] is False
+    assert service.thursday_schedule('Mike', weekday=weekday)['enabled'] is True
+    assert live[301][dates[0]]['price'] == 200
+    assert live[301][dates[0]]['minimumStay'] == 2
+    assert live[301][dates[1]]['price'] == (275 if weekday == 0 and now.weekday() == 0 else 200)
+    assert live[302][dates[0]]['price'] == 10
+    assert live[302][dates[0]]['minimumStay'] == 3
+    assert all(lid == 301 for lid, _ in writes)
+    assert json.loads(syncer.db.get_setting(keys['Kurt']))['status'] == 'closed'
+    assert json.loads(syncer.db.get_setting(keys['Mike']))['status'] == 'verified'
+    assert syncer.db.query('SELECT * FROM reservations') == reservations
+    # No writes on subsequent ticks, including after the Monday refresh time.
+    count = len(writes)
+    if weekday == 0:
+        syncer.now = lambda: datetime(2030, 6, 10, 2, 15, tzinfo=TZ)
+    async def no_apply(*args, **kwargs):
+        pytest.fail('A disabled schedule must not reapply')
+    service.apply_selected_special = no_apply
+    for owner in ('Mike',):
+        phase = 'refresh' if weekday == 0 else ''
+        marker = f'{dates[0]}:{phase}' if weekday == 0 else dates[0]
+        syncer.db.set_setting(f'{special}_special_last_run:{owner}', marker)
+    run(service.tick_thursday_schedule(weekday=weekday))
+    assert len(writes) == count
+
+
+def test_disabled_schedule_cleanup_retries_after_busy_lock_and_api_failure(syncer):
+    from starlette.datastructures import FormData
+
+    now = datetime(2030, 6, 9, 16, tzinfo=TZ)
+    syncer.now = lambda: now
+    service = PricingSimulator(syncer)
+    dates = ['2030-06-10', '2030-06-11', '2030-06-12']
+    key = f'pricing_monday_special_301_{dates[0]}'
+    record = {'status': 'verified', 'owner': 'Kurt', 'listing_id': 301,
+              'start': dates[0], 'end': dates[-1],
+              'before': [{'date': d, 'current': '200', 'minimum_stay': 2} for d in dates],
+              'requested': [{'startDate': dates[0], 'endDate': dates[0], 'price': 10, 'minimumStay': 3}]}
+    syncer.db.set_setting(key, json.dumps(record))
+    service.save_thursday_schedule(FormData({'special_owner': 'Kurt', 'special_discount': '20'}), weekday=0)
+    live = [day(dates[0], price=10, minimumStay=3), day(dates[1]), day(dates[2])]
+    reads = []
+    async def calendar(lid, start, end):
+        reads.append(lid)
+        if len(reads) == 1:
+            raise RuntimeError('temporary failure')
+        return live
+    async def write(lid, batch):
+        live[0].update({k: v for k, v in batch[0].items() if k in ('price', 'minimumStay')})
+    syncer.hostaway.pricing_calendar = calendar
+    syncer.hostaway.apply_calendar_intervals = write
+
+    async def busy():
+        async with service._lock:
+            await service.restore_disabled_special('Kurt', weekday=0)
+    run(busy())
+    assert reads == []
+    run(service.tick_thursday_schedule(weekday=0))
+    assert json.loads(syncer.db.get_setting(key))['status'] == 'verified'
+    assert len(reads) == 1
+    run(service.tick_thursday_schedule(weekday=0))
+    assert len(reads) == 1
+    now += timedelta(minutes=5)
+    run(service.tick_thursday_schedule(weekday=0))
+    assert live[0]['price'] == 200 and live[0]['minimumStay'] == 2
+    assert json.loads(syncer.db.get_setting(key))['status'] == 'closed'
+
+
+@pytest.mark.parametrize('weekday', [0, 3])
+def test_schedule_disabled_during_calendar_read_prevents_new_discount(syncer, weekday):
+    from starlette.datastructures import FormData
+
+    service = PricingSimulator(syncer)
+    start = FRIDAY - timedelta(days=4 if weekday == 0 else 1)
+    syncer.now = lambda: start
+    syncer.db.execute("INSERT INTO properties(hostaway_listing_id,name,owner_scope) VALUES(301,'Test Home','Kurt')")
+    pid = str(syncer.db.one('SELECT id FROM properties WHERE hostaway_listing_id=301')['id'])
+    form = {'special_owner': 'Kurt', 'special_property': pid, 'special_discount': '20',
+            'special_time': '14:00', 'special_enabled': 'on'}
+    service.save_thursday_schedule(FormData(form), weekday=weekday)
+
+    async def listing(lid):
+        return dict(LISTING, id=lid)
+    async def calendar(lid, begin, end):
+        service.save_thursday_schedule(FormData({k: v for k, v in form.items() if k != 'special_enabled'}), weekday=weekday)
+        return [day((start.date() + timedelta(days=i)).isoformat()) for i in range(3)]
+    async def no_write(*args):
+        pytest.fail('A disabled schedule cannot send new discount writes')
+    syncer.hostaway.pricing_listing = listing
+    syncer.hostaway.pricing_calendar = calendar
+    syncer.hostaway.apply_calendar_intervals = no_write
+    with pytest.raises(ValueError, match='schedule is disabled'):
+        run(service.apply_wright_special(pid, bulk=True, owner='Kurt', weekday=weekday))

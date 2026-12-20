@@ -1,3 +1,6 @@
+## 0.6.172
+- End active Monday and Thursday specials when an owner disables and saves their schedule. Start owner-scoped restoration immediately, retry through the existing scheduler, and preserve newer calendar updates. Stop additional discount writes when a schedule is disabled during a run.
+
 ## 0.6.171
 - Include New Year’s Day (January 1) in the holiday turnover blocker for both owners, preserving Thanksgiving and Christmas Day protections.
 

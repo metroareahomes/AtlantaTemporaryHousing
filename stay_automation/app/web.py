@@ -1532,7 +1532,7 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
     @app.post("/thursday-special", response_class=HTMLResponse)
     @app.get("/monday-special", response_class=HTMLResponse)
     @app.post("/monday-special", response_class=HTMLResponse)
-    async def weekday_special(request: Request):
+    async def weekday_special(request: Request, background_tasks: BackgroundTasks):
         monday = request.url.path.endswith('/monday-special')
         weekday = 0 if monday else 3
         special_day = 'Monday' if monday else 'Thursday'
@@ -1550,7 +1550,13 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
                 if form.get('special_action') == 'save_schedule':
                     if not owner:
                         raise ValueError(f'Open an owner page to save a {special_day} schedule')
-                    pricing.save_thursday_schedule(form, weekday=weekday)
+                    config = pricing.save_thursday_schedule(form, weekday=weekday)
+                    if not config['enabled']:
+                        background_tasks.add_task(pricing.restore_disabled_special, owner, weekday=weekday)
+                        response = _done(f'{special_path}?owner={owner}',
+                                         f'{special_day} schedule disabled — restoring active discounts and minimum stays; check Activity for verification.')
+                        response.background = background_tasks
+                        return response
                     return _done(f'{special_path}?owner={owner}', f'{special_day} schedule saved')
                 if form.get('special_action') == 'apply_wright' and not monday and owner != 'Mike':
                     choices = form.getlist('special_property')
