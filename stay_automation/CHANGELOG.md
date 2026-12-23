@@ -1,3 +1,6 @@
+## 0.6.173
+- Recognize numbered extension replies and requested checkout dates prefixed with the verified guest’s first or full name. Preserve prompt scoping and one-time SMS/email follow-up delivery.
+
 ## 0.6.172
 - End active Monday and Thursday specials when an owner disables and saves their schedule. Start owner-scoped restoration immediately, retry through the existing scheduler, and preserve newer calendar updates. Stop additional discount writes when a schedule is disabled during a run.
 

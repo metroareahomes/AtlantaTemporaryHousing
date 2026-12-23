@@ -90,7 +90,18 @@ def ten_day_checkin_eligible(arrival, checkout, now, last_question):
     )
 
 
-def read_structured_reply(thread, checkout):
+def strip_guest_prefix(answer, guest_name):
+    """Strip only a verified reservation guest's first or full name before a colon."""
+    if not guest_name:
+        return answer
+    name = " ".join(guest_name.split()).casefold()
+    prefix, separator, rest = answer.partition(":")
+    if name and separator and " ".join(prefix.split()).casefold() in (name, name.split()[0]):
+        return rest.strip()
+    return answer
+
+
+def read_structured_reply(thread, checkout, *, guest_name=None):
     """Accept a number or date only when the corresponding prompt is open."""
     stage = None
     reply = None
@@ -108,7 +119,7 @@ def read_structured_reply(thread, checkout):
             # Email gateways can append a signature or the quoted original below the answer.
             text = re.sub(r"<(?:br\b[^>]*|/(?:div|p))>", "\n", answer, flags=re.IGNORECASE)
             text = html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
-            answer = text.partition("\n")[0].strip()
+            answer = strip_guest_prefix(text.partition("\n")[0].strip(), guest_name)
             signature = re.fullmatch(
                 r"([123])\s+[A-Za-z][A-Za-z .’'-]+\s+(?:https?://)?(?:www\.)?"
                 r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}/?\s+\+?[0-9(][0-9(). -]{8,}[0-9](?:\s+.*)?",
@@ -121,6 +132,7 @@ def read_structured_reply(thread, checkout):
             if answer != "1":
                 stage = None
         elif stage == "date":
+            answer = strip_guest_prefix(answer, guest_name)
             match = re.fullmatch(r"EXTEND ([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})", answer, re.IGNORECASE)
             if match:
                 month, day, year = map(int, match.groups())

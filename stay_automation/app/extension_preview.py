@@ -254,7 +254,9 @@ async def review_reservation(syncer, client, row):
         syncer, rid, client, thread, checkout, [], outlook=True,
         reservation_context=(row["listing_id"], arrival.isoformat(), raw["status"]), assessor=assess,
     ) if thread else {}
-    reply, stage, prompts = read_structured_reply(thread, checkout)
+    reply, stage, prompts = read_structured_reply(
+        thread, checkout, guest_name=raw.get("guestName") or raw.get("guestFirstName"),
+    )
     result = result or {}
     row["last_departure_question_at"] = last_departure_question(thread, result.get("departure_question_message_id"))
     evidence_id = result.get("guest_message_id")
