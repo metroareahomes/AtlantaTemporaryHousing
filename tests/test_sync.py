@@ -234,7 +234,8 @@ def test_manual_sync_only_refreshes_the_selected_owners_listings_and_reservation
     assert db.get_setting("last_sync_at") == "2026-01-01T00:00:00+00:00"
 
 
-def test_signed_email_reply_triggers_checkout_date_prompt_once(syncer, monkeypatch):
+@pytest.mark.parametrize("answer", ["1 Jane Example www.example.com 404-555-0100", "Ann: 1", "Ann Lee: 1"])
+def test_structured_reply_triggers_checkout_date_prompt_once(syncer, monkeypatch, answer):
     from dataclasses import replace
     from datetime import date, datetime, timezone
 
@@ -260,7 +261,7 @@ def test_signed_email_reply_triggers_checkout_date_prompt_once(syncer, monkeypat
         return [
             dict(base, id=10, isIncoming=0, status="sent", body=prompt),
             dict(base, id=11, isIncoming=0, status="failed", body=prompt),
-            dict(base, id=12, isIncoming=1, body="1 Jane Example www.example.com 404-555-0100"),
+            dict(base, id=12, isIncoming=1, body=answer),
         ]
 
     async def extension_conversation(reservation, listing):

@@ -635,7 +635,9 @@ async def follow_up_on_extension_reply(syncer, raw):
     # An undelivered SMS cannot establish a prompt and must not hide a delivered email.
     thread = conversation([m for m in messages if m.get("status", "sent") == "sent"], rid,
                           syncer.settings.hostaway_account_id, now)
-    reply, stage, _ = read_structured_reply(thread, checkout)
+    reply, stage, _ = read_structured_reply(
+        thread, checkout, guest_name=raw.get("guestName") or raw.get("guestFirstName"),
+    )
     if stage == "number" and reply and reply["choice"] == "1":
         await deliver_numbered_prompt(syncer, rid, listing, checkout, "date", date_prompt(checkout))
 
