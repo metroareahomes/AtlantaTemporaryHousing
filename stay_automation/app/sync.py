@@ -180,7 +180,8 @@ class Syncer:
         """Bookings of a home. door_code is the code the guest should use: one staff typed in on the dashboard
         wins over the one Hostaway generated (kept as hostaway_code)."""
         rows = self.db.query(
-            "SELECT r.* FROM reservations r JOIN properties p ON p.hostaway_listing_id = r.listing_id "
+            "SELECT r.*, g.code AS protected_code FROM reservations r JOIN properties p ON p.hostaway_listing_id = r.listing_id "
+            "LEFT JOIN door_code_guards g ON g.reservation_id=r.id AND g.listing_id=r.listing_id AND g.state='protected' "
             "WHERE p.id = ? ORDER BY r.check_in_at",
             (property_id,),
         )
@@ -188,6 +189,8 @@ class Syncer:
             r["hostaway_code"] = r["door_code"]
             if r["override_code"]:
                 r["door_code"] = r["override_code"]
+            elif r["protected_code"]:
+                r["door_code"] = r["protected_code"]
         return rows
 
     def _note_missing_code(self, raw: dict[str, Any], new: dict[str, Any]) -> None:
@@ -229,6 +232,16 @@ class Syncer:
                 "updated_at = ? WHERE id = ?",
                 (*(new[f] for f in RESERVATION_FIELDS), utcnow(), new["id"]),
             )
+        if old and (not new["active"] or new["status"] == "ownerStay" or old["listing_id"] != new["listing_id"]):
+            # Never carry a communicated access code into a moved/cancelled booking.
+            self.db.execute("INSERT INTO door_code_guards(reservation_id,listing_id,state) VALUES(?,?,'revoked') "
+                            "ON CONFLICT(reservation_id) DO UPDATE SET state='revoked',code=NULL,message_id=NULL",
+                            (new["id"], new["listing_id"]))
+        if old and new["active"] and old["door_code"] and old["door_code"] != new["door_code"]:
+            self.db.log("code.guard_drift", f"Reservation {new['id']}: Hostaway door code changed",
+                        reservation_id=new["id"], level="warning")
+        if any(x in what for x in ("code_set", "code_changed", "extended", "shortened", "arrival_changed")):
+            self.db.execute("UPDATE door_code_guards SET next_scan=0 WHERE reservation_id=?", (new["id"],))
         if what:
             # Let the lock logic look at this home on its next pass, and at the old home if the booking moved.
             listing_ids = {new["listing_id"], old["listing_id"] if old else new["listing_id"]}

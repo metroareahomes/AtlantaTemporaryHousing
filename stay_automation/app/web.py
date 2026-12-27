@@ -852,6 +852,10 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
                     raise HTTPException(400, f"{row['pname']}: {code} already opens this lock under another name "
                                              "(Master, a cleaner...). Pick a different one")
         db.execute("UPDATE reservations SET override_code = ? WHERE id = ?", (code or None, reservation_id))
+        # Explicit staff choice takes precedence; clearing an override returns to the live Hostaway code.
+        db.execute("INSERT INTO door_code_guards(reservation_id,listing_id,state) VALUES(?,?,'revoked') "
+                   "ON CONFLICT(reservation_id) DO UPDATE SET state='revoked',code=NULL,message_id=NULL",
+                   (reservation_id, row["listing_id"]))
         recheck_locks(row["pid"])
         db.log("code.override" if code else "code.override_cleared",
                f"Guest code for {row['guest_name'] or reservation_id} "

@@ -1,3 +1,6 @@
+## 0.6.174
+- Protect unambiguous four-digit door codes from verified sent reservation messages; restore a drifted Hostaway code with readback verification, retain staff overrides, and reconcile every mapped automated lock during the stay. Alert for ambiguity, missing codes or unsuccessful restoration; never copy a cancelled or moved booking's PIN.
+
 ## 0.6.173
 - Recognize numbered extension replies and requested checkout dates prefixed with the verified guest’s first or full name. Preserve prompt scoping and one-time SMS/email follow-up delivery.
 

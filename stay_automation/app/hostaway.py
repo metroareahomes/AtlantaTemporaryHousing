@@ -266,6 +266,13 @@ class HostawayClient:
         body = await self._request("GET", f"/reservations/{reservation_id}", params={"includeResources": 1})
         return body["result"]
 
+    async def set_reservation_door_code(self, reservation_id: int, code: str) -> None:
+        """Update only a verified guest PIN. Caller performs fresh identity and read-back checks."""
+        if type(reservation_id) is not int or reservation_id <= 0 or not re.fullmatch(r"[0-9]{4}", code):
+            raise HostawayError("Invalid reservation door code update")
+        await self._request("PUT", f"/reservations/{reservation_id}", json={"doorCode": code},
+                            retry_transient=False, allow_empty=True)
+
     async def append_ntc_note(self, reservation_id: int) -> dict[str, Any]:
         """Read-modify-write Guest Notes only; retries must re-read instead of replaying stale text."""
         async with self._note_lock:
