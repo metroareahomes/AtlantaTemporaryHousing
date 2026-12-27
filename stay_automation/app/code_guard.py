@@ -14,7 +14,7 @@ from .reservations import normalize
 LABEL = r"(?:\b(?:front\s+door|door|entry|keypad|lock)\s+(?:access\s+)?(?:code|pin)\b|\b(?:code|pin)\s+(?:for|to)\s+(?:the\s+)?(?:front\s+)?door\b)"
 PIN = re.compile(LABEL + r"\s*(?:is\s*)?(?:[:=–—-]\s*)?\s*([0-9]{4})(?![0-9\-])", re.I)
 # Do not interpret URLs, phone numbers, dates, or an unlabelled four-digit number.
-CORRECTION = re.compile(r"\b(?:your\s+)?new\s+(?:door\s+|entry\s+|keypad\s+)?(?:code|pin)\s*(?:is\s*)?(?:[:=–—-]\s*)?([0-9]{4})(?![0-9-])|\b([0-9]{4})\s+(?:is|will be|would be|as)\s+(?:your\s+|the\s+)?new\s+(?:door\s+)?(?:code|pin)\b", re.I)
+CORRECTION = re.compile(r"\b(?:(?:your\s+)?(?:new|updated|replacement|corrected)\s+(?:door\s+|entry\s+|keypad\s+)?(?:code|pin)|your\s+(?:code|pin))\s*(?:(?:is(?:\s+now)?|will be|would be)\s*)?(?:[:=–—-]\s*)?([0-9]{4})(?![0-9-])|\b([0-9]{4})\s+(?:is|will be|would be|as)\s+(?:your\s+|the\s+|their\s+)?(?:new|updated|replacement|corrected)\s+(?:door\s+)?(?:code|pin)\b", re.I)
 BACKUP = re.compile(r"\b(?:backup|temporary|emergency|old|previous|invalid|expired)\b|\b(?:do not|don.t)\s+use\b", re.I)
 
 

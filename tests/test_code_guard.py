@@ -263,3 +263,11 @@ def test_staff_confirmation_preserves_local_code_when_api_fails():
     assert s.reservations_for(1)[0]["door_code"] == "6789"
     assert alerts
     assert "6789" not in str(alerts)
+
+
+def test_explicit_replacement_phrasing():
+    for body in ["Your new code will be 8723", "8723 will be your new code",
+                 "Your code is now 8723", "Your corrected code is 8723"]:
+        corrections = set()
+        evidence = sent_codes([message(body)], {"id":10,"listing_id":100}, 123, NOW, corrections=corrections)
+        assert not evidence and corrections == {"8723"}
