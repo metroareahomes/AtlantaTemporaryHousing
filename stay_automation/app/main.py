@@ -210,7 +210,7 @@ def build():
         await hostaway.close()
         await ha.close()
 
-    return create_app(syncer, locks, lifespan=lifespan, pricing=pricing)
+    return create_app(syncer, locks, lifespan=lifespan, pricing=pricing, code_guard=code_guard)
 
 
 def _then(*jobs: Callable[[], Awaitable[object]]) -> Callable[[], Awaitable[None]]:

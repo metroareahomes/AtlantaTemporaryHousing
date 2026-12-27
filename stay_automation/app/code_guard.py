@@ -14,10 +14,11 @@ from .reservations import normalize
 LABEL = r"(?:\b(?:front\s+door|door|entry|keypad|lock)\s+(?:access\s+)?(?:code|pin)\b|\b(?:code|pin)\s+(?:for|to)\s+(?:the\s+)?(?:front\s+)?door\b)"
 PIN = re.compile(LABEL + r"\s*(?:is\s*)?(?:[:=–—-]\s*)?\s*([0-9]{4})(?![0-9\-])", re.I)
 # Do not interpret URLs, phone numbers, dates, or an unlabelled four-digit number.
+CORRECTION = re.compile(r"\b(?:your\s+)?new\s+(?:door\s+|entry\s+|keypad\s+)?(?:code|pin)\s*(?:is\s*)?(?:[:=–—-]\s*)?([0-9]{4})(?![0-9-])|\b([0-9]{4})\s+(?:is|will be|would be|as)\s+(?:your\s+|the\s+)?new\s+(?:door\s+)?(?:code|pin)\b", re.I)
 BACKUP = re.compile(r"\b(?:backup|temporary|emergency|old|previous|invalid|expired)\b|\b(?:do not|don.t)\s+use\b", re.I)
 
 
-def sent_codes(messages, reservation, account, now):
+def sent_codes(messages, reservation, account, now, *, corrections=None):
     """Return exact code evidence from verified outgoing, sent, reservation-scoped messages."""
     evidence = {}
     for m in messages:
@@ -46,6 +47,9 @@ def sent_codes(messages, reservation, account, now):
                 continue
             for pin in PIN.findall(line):
                 evidence[pin] = mid
+            if corrections is not None:
+                for first, second in CORRECTION.findall(line):
+                    corrections.add(first or second)
     return evidence
 
 
@@ -62,10 +66,10 @@ class CodeGuard:
                            "FROM reservations r JOIN properties p ON p.hostaway_listing_id=r.listing_id "
                            "WHERE r.id=?", (rid,))
 
-    def _eligible(self, row, now):
+    def _eligible(self, row, now, *, staff=False):
         return bool(row and row["active"] and row["status"] in ("new", "modified")
                     and row["lock_automation"] and row["property_active"]
-                    and not row["override_code"]
+                    and (staff or not row["override_code"])
                     and datetime.fromisoformat(row["check_in_at"]) <= now + timedelta(days=2)
                     and now < datetime.fromisoformat(row["check_out_at"]))
 
@@ -108,11 +112,11 @@ class CodeGuard:
             rows = self.db.query(
                 "SELECT r.id FROM reservations r JOIN properties p ON p.hostaway_listing_id=r.listing_id "
                 "LEFT JOIN door_code_guards g ON g.reservation_id=r.id "
-                "WHERE r.active=1 AND r.status IN ('new','modified') AND r.override_code IS NULL "
+                "WHERE r.active=1 AND r.status IN ('new','modified') AND (r.override_code IS NULL OR g.state='staff') "
                 "AND p.active=1 AND p.lock_automation=1 AND unixepoch(r.check_out_at)>? "
                 "AND unixepoch(r.check_in_at)<=? AND (g.next_scan IS NULL OR g.next_scan<=?) "
                 "AND (g.state IS NULL OR g.state NOT IN ('revoked','review')) "
-                "ORDER BY CASE WHEN g.state='protected' AND coalesce(r.door_code,'')<>g.code THEN 0 "
+                "ORDER BY CASE WHEN g.state IN ('protected','staff') AND coalesce(r.door_code,'')<>g.code THEN 0 "
                 "WHEN g.state IS NULL THEN 1 ELSE 2 END, coalesce(g.next_scan,0), r.check_in_at LIMIT 8",
                 (now.timestamp(), (now+timedelta(days=2)).timestamp(), now.timestamp()))
             for item in rows:
@@ -126,15 +130,20 @@ class CodeGuard:
     async def check(self, rid):
         now = self.s.now()
         row = self._row(rid)
+        guard = self.db.one("SELECT * FROM door_code_guards WHERE reservation_id=?", (rid,))
+        if guard and guard["state"] == "staff" and row and row["override_code"] == guard["code"]:
+            if self._eligible(row, now, staff=True) and guard["listing_id"] == row["listing_id"]:
+                await self._restore_staff(row, guard["code"])
+            return
         if not self._eligible(row, now):
             return
-        guard = self.db.one("SELECT * FROM door_code_guards WHERE reservation_id=?", (rid,))
         if guard and (guard["state"] in ("revoked", "review") or guard["listing_id"] != row["listing_id"]):
             return
         protected = guard and guard["state"] == "protected"
         try:
             messages = await self.s.hostaway.guest_messages(rid)
-            evidence = sent_codes(messages, row, self.s.settings.hostaway_account_id, now)
+            corrections = set()
+            evidence = sent_codes(messages, row, self.s.settings.hostaway_account_id, now, corrections=corrections)
         except Exception:
             current = self._row(rid)
             if not self._eligible(current, self.s.now()) or current["listing_id"] != row["listing_id"]:
@@ -154,7 +163,8 @@ class CodeGuard:
         current_guard = self.db.one("SELECT * FROM door_code_guards WHERE reservation_id=?", (rid,))
         if current_guard and current_guard["state"] in ("revoked", "review"):
             return
-        if len(evidence) > 1 or (protected and evidence and guard["code"] not in evidence):
+        primary = {guard["code"]} if protected else set(evidence)
+        if len(evidence) > 1 or (protected and evidence and guard["code"] not in evidence) or (primary and corrections-primary):
             # A later message could be an intentional staff change. Do not fight it.
             self._save(row, "review", None, None, 15)
             self.db.execute("UPDATE locks SET next_check_at=NULL WHERE property_id=?", (row["pid"],))
@@ -226,3 +236,86 @@ class CodeGuard:
             self._save(row, "protected", code, mid, 5)
             self.db.execute("UPDATE locks SET next_check_at=NULL WHERE property_id=?", (row["pid"],))
             await self._notify(row, "Communicated code could not be restored and verified in Hostaway; lock recheck requested. Retrying.", "restore_failed")
+
+    def _staff_identity(self, row, code):
+        current = self._row(row["id"])
+        saved = self.db.one("SELECT * FROM door_code_guards WHERE reservation_id=?", (row["id"],))
+        return bool(self._eligible(current, self.s.now(), staff=True)
+                    and current["listing_id"] == row["listing_id"] and current["override_code"] == code
+                    and saved and saved["state"] == "staff" and saved["code"] == code)
+
+    async def correct_current(self, rid, code):
+        """An explicit staff confirmation supersedes the earlier sent instruction.
+
+        Keep this local override even if Hostaway is unavailable; only retry the
+        exact same reservation and PIN. Never send a new guest message here.
+        """
+        async with self.lock:
+            row = self._row(rid)
+            now = self.s.now()
+            if (not self._eligible(row, now, staff=True)
+                    or datetime.fromisoformat(row["check_in_at"]) > now):
+                raise ValueError("The reservation is not a current automated guest stay.")
+            if not re.fullmatch(r"[0-9]{4}", code):
+                raise ValueError("Enter the four-digit code already communicated to the guest.")
+            if self._collision(row, code, now):
+                raise ValueError("This code conflicts with another active guest, staff, backup, or visitor code.")
+            # If a code already appears on this home's lock, do not replace that
+            # slot merely to rename it. Existing known staff/backup collisions were rejected above.
+            self.db.execute("UPDATE reservations SET override_code=? WHERE id=?", (code, rid))
+            self.db.execute("INSERT INTO door_code_guards(reservation_id,listing_id,state,code,next_scan) "
+                            "VALUES(?,?,'staff',?,0) ON CONFLICT(reservation_id) DO UPDATE SET "
+                            "listing_id=excluded.listing_id,state='staff',code=excluded.code,message_id=NULL,next_scan=0",
+                            (rid, row["listing_id"], code))
+            self.db.execute("UPDATE locks SET next_check_at=NULL WHERE property_id=?", (row["pid"],))
+            self.db.log("code.staff_confirmed", f"Reservation {rid}: staff confirmed a replacement guest code",
+                        property_id=row["pid"], reservation_id=rid)
+            return await self._restore_staff(row, code)
+
+    async def _restore_staff(self, row, code):
+        rid = row["id"]
+        if not self._staff_identity(row, code):
+            return False
+        # Keep a bounded periodic check even if the reservation webhook is missing.
+        self.db.execute("UPDATE door_code_guards SET next_scan=? WHERE reservation_id=? AND state='staff'",
+                        (self.s.now().timestamp()+15*60, rid))
+        try:
+            raw = await self.s.hostaway.reservation(rid)
+            observed = normalize(raw, self.s.tz, self.s.settings.default_checkin_hour,
+                                 self.s.settings.default_checkout_hour)
+            if (observed["id"] != rid or observed["listing_id"] != row["listing_id"]
+                    or observed["status"] not in ("new", "modified")
+                    or datetime.fromisoformat(observed["check_in_at"]) > self.s.now()
+                    or datetime.fromisoformat(observed["check_out_at"]) <= self.s.now()
+                    or (raw.get("accountId") is not None and str(raw["accountId"]) != str(self.s.settings.hostaway_account_id))):
+                if observed["id"] == rid and (raw.get("accountId") is None or str(raw["accountId"]) == str(self.s.settings.hostaway_account_id)):
+                    self.s.upsert_reservation(raw)
+                raise RuntimeError("Reservation scope changed")
+            if not self._staff_identity(row, code) or self._collision(row, code, self.s.now()):
+                raise RuntimeError("Staff correction no longer verified")
+            if observed["door_code"] == code:
+                # First confirmation must still log success when Hostaway already matches.
+                verified = raw
+            else:
+                await self.s.hostaway.set_reservation_door_code(rid, code)
+                verified = await self.s.hostaway.reservation(rid)
+            if (str(verified.get("id")) != str(rid) or str(verified.get("listingMapId")) != str(row["listing_id"])
+                    or verified.get("status") not in ("new", "modified")
+                    or (verified.get("accountId") is not None and str(verified["accountId"]) != str(self.s.settings.hostaway_account_id))
+                    or str(verified.get("doorCode") or "").strip() != code
+                    or not self._staff_identity(row, code)):
+                raise RuntimeError("Staff PIN not confirmed")
+            self.s.upsert_reservation(verified)
+            if observed["door_code"] != code or not self.db.one(
+                    "SELECT 1 FROM events WHERE reservation_id=? AND kind='code.staff_verified'", (rid,)):
+                self.db.log("code.staff_verified", f"Reservation {rid}: staff-confirmed guest code verified in Hostaway",
+                            property_id=row["pid"], reservation_id=rid)
+                self.db.execute("UPDATE locks SET next_check_at=NULL WHERE property_id=?", (row["pid"],))
+            return True
+        except Exception:
+            if self._staff_identity(row, code):
+                self.db.execute("UPDATE door_code_guards SET next_scan=? WHERE reservation_id=? AND state='staff'",
+                                (self.s.now().timestamp()+5*60, rid))
+                self.db.execute("UPDATE locks SET next_check_at=NULL WHERE property_id=?", (row["pid"],))
+                await self._notify(row, "Staff-confirmed code is saved locally, but Hostaway could not be verified; retrying.", "staff_restore")
+            return False

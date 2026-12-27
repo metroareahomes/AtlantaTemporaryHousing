@@ -1,3 +1,6 @@
+## 0.6.175
+- Add an explicit staff-confirmed replacement PIN for an occupied reservation. It supersedes the old instructions, verifies Hostaway, survives later phone-derived changes, and queues every mapped lock. Show current stay code status separately from the next arrival. Treat explicit new-code messages as conflicting evidence rather than restoring an earlier PIN automatically.
+
 ## 0.6.174
 - Protect unambiguous four-digit door codes from verified sent reservation messages; restore a drifted Hostaway code with readback verification, retain staff overrides, and reconcile every mapped automated lock during the stay. Alert for ambiguity, missing codes or unsuccessful restoration; never copy a cancelled or moved booking's PIN.
 

@@ -89,6 +89,20 @@
       {% if r.battery is not none %}<div class="battery">
         <span class="bar {{ 'low' if r.battery_low else ('mid' if r.battery < 30 else '') }}"><i style="width: {{ r.battery }}%"></i></span>
         <span class="{{ 'warn' if r.battery_low else 'sub' }}">Battery {{ r.battery }}%</span></div>{% endif %}
+      {% if r.current_id and r.lock_automation %}
+      <div class="sub">Current stay: <span class="code code-{{ r.current_code_status }}">{{ r.current_code_label }}</span>{% if r.current_staff_code %} · staff confirmed/custom{% endif %}</div>
+      <details class="edit"><summary>Correct current guest code</summary>
+        <form method="post" action="current-code-correction">
+          <input type="hidden" name="reservation_id" value="{{ r.current_id }}">
+          <input type="hidden" name="show" value="{{ show }}">
+          <input type="hidden" name="sort" value="{{ sort }}">
+          <input type="hidden" name="q" value="{{ q }}">
+          <input type="hidden" name="owner" value="{{ selected_owner }}">
+          <input name="code" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required aria-label="Code already communicated to current guest">
+          <button class="primary">Confirm current guest code</button>
+        </form>
+        <div class="sub">Use only the replacement code already communicated by staff. This supersedes earlier instructions and checks Hostaway and mapped locks.</div>
+      </details>{% endif %}
       {% if r.next_id and r.door_code %}<details class="edit"><summary>Change guest code</summary>
         <form method="post" action="code-override">
           <input type="hidden" name="reservation_id" value="{{ r.next_id }}">
