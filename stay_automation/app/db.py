@@ -171,6 +171,14 @@ CREATE TABLE IF NOT EXISTS reservations (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS reservations_listing ON reservations(listing_id, check_in_at);
+CREATE TABLE IF NOT EXISTS door_code_guards (
+    reservation_id INTEGER PRIMARY KEY,
+    listing_id INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    code TEXT,
+    message_id INTEGER,
+    next_scan REAL NOT NULL DEFAULT 0
+);
 
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,

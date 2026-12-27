@@ -348,6 +348,11 @@ class LockManager:
     def _next(self, lock, reservations: list[dict[str, Any]], now: datetime, cfg: dict[str, int]) -> datetime:
         expiries = [_dt(r["expires_at"]) for r in self.db.query(
             "SELECT expires_at FROM preview_codes WHERE property_id = ?", (lock["property_id"],))]
+        # Protected guest codes are checked throughout the stay, even without a webhook.
+        if any(r.get("protected_code") and r["active"] and
+               add_time(r, cfg["add_hour"], cfg["early_lead_hours"], cfg["final_check_minutes"]) <= now < _dt(r["check_out_at"])
+               for r in reservations):
+            expiries.append(now + timedelta(minutes=60))
         return next_check(reservations, now, cfg, expiries)
 
     def _desired(self, lock, reservations, now, actual, cfg, *, owner="") -> dict[str, str]:
@@ -447,6 +452,13 @@ class LockManager:
             await self.alert(f"Lock problem: {lock['property_name']}",
                              f"{lock['name']}: {error}. Retrying every {cfg['retry_minutes']} minutes.",
                              key=f"lockfail:{lock['id']}:{now.date()}", category="locks", property_id=lock["property_id"])
+        for r in reservations:
+            if (r.get("protected_code") and r["active"] and _dt(r["check_in_at"]) <= now < _dt(r["check_out_at"])
+                    and (actual is None or not code_present(r, actual))):
+                await self.alert(f"Protected guest code not confirmed: {lock['property_name']}",
+                                 f"Reservation {r['id']}: {lock['name']} could not confirm the communicated code. Retrying; assist the guest if needed.",
+                                 key=f"protected_lock:{r['id']}:{lock['id']}:{now.date()}",
+                                 category="guest_access", property_id=lock["property_id"])
         await self._final_checks(lock, now, reservations, actual, error)
         return False
 

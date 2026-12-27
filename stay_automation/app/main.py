@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import uvicorn
 
 from .climate import ClimateManager
+from .code_guard import CodeGuard
 from .config import load_settings
 from .db import DB
 from .ha import HAClient
@@ -89,6 +90,7 @@ def build():
     syncer = Syncer(db, settings, hostaway, ha)
     pricing = PricingSimulator(syncer)
     locks = LockManager(syncer)
+    code_guard = CodeGuard(syncer, locks.alert)
     climate = ClimateManager(syncer, locks.alert)
     property_sheet = PropertySheet(syncer)
     syncer.on_thermostats = climate.tick_property
@@ -173,6 +175,7 @@ def build():
             listing_disclosures(),
             every(settings.sync_minutes, "sync", sync_with_alerts, db),
             every(settings.lock_discovery_minutes, "lock_discovery", discover, db),
+            every(1, "door_code_guard", code_guard.tick, db),
             every(LOCK_TICK_MINUTES, "lock_automation", locks.tick, db),
             every(CLIMATE_TICK_MINUTES, "thermostats", climate.tick, db),
             every(0.25, "friday_special_cleanup", lambda: restore_friday(pricing), db),
