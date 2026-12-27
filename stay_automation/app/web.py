@@ -34,6 +34,7 @@ from .climate import (
 from .daily_temperature import DEFAULTS as DAILY_DEFAULTS, RANGES as DAILY_RANGES, current_stay
 from .alerts import CATEGORIES, OWNERS, SMTP_FIELDS, email_address
 from .hostaway import HostawayError
+from .code_guard import CodeGuard
 from .locks import DEFAULT_GUEST_MESSAGE, DEFAULTS, LockManager, _utc, add_time, new_backup_code
 from .reservations import code_status, property_state, within
 from .sync import Syncer
@@ -297,6 +298,11 @@ def dashboard_rows(syncer: Syncer, query: str = "", *, owner: str = "") -> list[
         # The worst lock decides: one lock without the code means the guest may be stuck at that door.
         order = ["missing", "unknown", "no_code", "in_lock", "no_lock", "none"]
         code = min(per_lock, key=order.index)
+        current_per_lock = [
+            code_status(state.current, None if lock["code_hashes"] is None else set(json.loads(lock["code_hashes"])),
+                        True, syncer.code_hash) for lock in locks
+        ] or [code_status(state.current, None, False, syncer.code_hash)]
+        current_code = min(current_per_lock, key=order.index)
         read_at = max((l["codes_read_at"] for l in locks if l["codes_read_at"]), default=None)
         read_ago, read_stale = _ago(read_at, now, timedelta(hours=12))
 
@@ -345,6 +351,10 @@ def dashboard_rows(syncer: Syncer, query: str = "", *, owner: str = "") -> list[
             "context": _context(state, tz),
             "current_guest": state.current["guest_name"] if state.current else "",
             "current_out": _fmt(state.current["check_out_at"], tz) if state.current else "",
+            "current_id": state.current["id"] if state.current and state.current["status"] in ("new","modified") else None,
+            "current_code_label": CODE_LABELS[current_code],
+            "current_code_status": current_code,
+            "current_staff_code": bool(state.current and state.current.get("override_code")),
             "next_guest": state.next["guest_name"] if state.next else "",
             "next_in": _fmt(state.next["check_in_at"], tz) if state.next else "",
             "next_out": _fmt(state.next["check_out_at"], tz) if state.next else "",
@@ -380,7 +390,7 @@ SETTING_LABELS = {
 }
 
 
-def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, *, pricing=None) -> FastAPI:
+def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, *, pricing=None, code_guard=None) -> FastAPI:
     booking_report_task = None
     friday_task = None
 
@@ -404,6 +414,7 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
     # The stylesheet URL changes whenever the file does, so a browser or the HA ingress proxy never serves a stale copy.
     templates.env.globals["css_v"] = int((HERE / "static" / "style.css").stat().st_mtime)
     db = syncer.db
+    code_guard = code_guard if code_guard is not None else CodeGuard(syncer, (locks or LockManager(syncer)).alert)
     pricing = pricing if pricing is not None else PricingSimulator(syncer)
 
     @app.exception_handler(HostawayError)
@@ -862,6 +873,18 @@ def create_app(syncer: Syncer, locks: LockManager | None = None, lifespan=None, 
                f"{'changed on the dashboard' if code else 'back to the Hostaway code'}",
                property_id=row["pid"], reservation_id=reservation_id)
         return _done(_board_back(show, sort, q, owner=owner), "Guest code saved" if code else "Guest code back to the Hostaway code")
+
+    @app.post("/current-code-correction")
+    async def current_code_correction(reservation_id: int = Form(...), code: str = Form(...),
+                                      show: str = Form("all"), sort: str = Form("attention"), q: str = Form(""),
+                                      owner: str = Form("")):
+        try:
+            verified = await code_guard.correct_current(reservation_id, code.strip())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        return _done(_board_back(show, sort, q, owner=owner),
+                     "Staff code saved and verified in Hostaway; all lock checks queued." if verified else
+                     "Staff code saved locally; Hostaway verification is pending. Lock checks queued.")
 
     @app.post("/preview-add")
     async def preview_add(property_id: int = Form(...), label: str = Form(""), code: str = Form(""),

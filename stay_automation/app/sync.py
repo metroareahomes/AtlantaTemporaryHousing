@@ -181,7 +181,7 @@ class Syncer:
         wins over the one Hostaway generated (kept as hostaway_code)."""
         rows = self.db.query(
             "SELECT r.*, g.code AS protected_code FROM reservations r JOIN properties p ON p.hostaway_listing_id = r.listing_id "
-            "LEFT JOIN door_code_guards g ON g.reservation_id=r.id AND g.listing_id=r.listing_id AND g.state='protected' "
+            "LEFT JOIN door_code_guards g ON g.reservation_id=r.id AND g.listing_id=r.listing_id AND g.state IN ('protected','staff') "
             "WHERE p.id = ? ORDER BY r.check_in_at",
             (property_id,),
         )
@@ -233,6 +233,9 @@ class Syncer:
                 (*(new[f] for f in RESERVATION_FIELDS), utcnow(), new["id"]),
             )
         if old and (not new["active"] or new["status"] == "ownerStay" or old["listing_id"] != new["listing_id"]):
+            # A staff-confirmed active-stay PIN is also scoped to the original booking and home.
+            if self.db.one("SELECT 1 FROM door_code_guards WHERE reservation_id=? AND state='staff'", (new["id"],)):
+                self.db.execute("UPDATE reservations SET override_code=NULL WHERE id=?", (new["id"],))
             # Never carry a communicated access code into a moved/cancelled booking.
             self.db.execute("INSERT INTO door_code_guards(reservation_id,listing_id,state) VALUES(?,?,'revoked') "
                             "ON CONFLICT(reservation_id) DO UPDATE SET state='revoked',code=NULL,message_id=NULL",

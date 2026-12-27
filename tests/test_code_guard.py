@@ -209,3 +209,65 @@ def test_hostaway_only_writes_door_code():
         await c.close()
     asyncio.run(run())
     assert requests == [("PUT","/v1/reservations/10",{"doorCode":"4821"})]
+
+
+def test_explicit_new_code_message_prevents_reverting_to_original():
+    s, host, guard, alerts = fixture()
+    asyncio.run(guard.tick())
+    host.raw["doorCode"] = "8723"
+    host.messages.append(message("Your new code is 8723",id=2))
+    s.upsert_reservation(host.raw)
+    asyncio.run(guard.tick())
+    assert not host.writes and alerts
+    assert s.db.one("SELECT state FROM door_code_guards WHERE reservation_id=10")["state"] == "review"
+
+
+def test_staff_correction_supersedes_old_pin_and_retries_drift():
+    s, host, guard, alerts = fixture()
+    asyncio.run(guard.tick())
+    assert asyncio.run(guard.correct_current(10,"6789"))
+    assert host.writes == [(10,"6789")]
+    assert s.reservations_for(1)[0]["door_code"] == "6789"
+    host.raw["doorCode"] = "8723"
+    s.upsert_reservation(host.raw)
+    assert s.reservations_for(1)[0]["door_code"] == "6789"
+    asyncio.run(guard.tick())
+    assert host.writes[-1] == (10,"6789")
+    assert s.db.one("SELECT state FROM door_code_guards WHERE reservation_id=10")["state"] == "staff"
+    host.raw["status"] = "cancelled"
+    s.upsert_reservation(host.raw)
+    assert s.db.one("SELECT override_code FROM reservations WHERE id=10")["override_code"] is None
+
+
+def test_staff_correction_routes_to_current_stay_not_next():
+    from fastapi.testclient import TestClient
+    from app.web import create_app
+    import pytest
+    s, host, guard, alerts = fixture()
+    s.upsert_reservation(booking("1234", id=11, arrivalDate="2030-01-16",departureDate="2030-01-20"))
+    c = TestClient(create_app(s, code_guard=guard))
+    page = c.get("/?show=all").text
+    assert "Correct current guest code" in page and "Confirm current guest code" in page
+    assert c.post("/current-code-correction",data={"reservation_id":11,"code":"6789"},follow_redirects=False).status_code == 400
+    assert not host.writes
+    assert c.post("/current-code-correction",data={"reservation_id":10,"code":"6789"},follow_redirects=False).status_code == 303
+    assert host.writes == [(10,"6789")]
+    assert s.reservations_for(1)[0]["door_code"] == "6789"
+    assert s.reservations_for(1)[1]["door_code"] == "1234"
+
+
+def test_staff_confirmation_preserves_local_code_when_api_fails():
+    s, host, guard, alerts = fixture()
+    host.fail = True
+    assert not asyncio.run(guard.correct_current(10,"6789"))
+    assert s.reservations_for(1)[0]["door_code"] == "6789"
+    assert alerts
+    assert "6789" not in str(alerts)
+
+
+def test_explicit_replacement_phrasing():
+    for body in ["Your new code will be 8723", "8723 will be your new code",
+                 "Your code is now 8723", "Your corrected code is 8723"]:
+        corrections = set()
+        evidence = sent_codes([message(body)], {"id":10,"listing_id":100}, 123, NOW, corrections=corrections)
+        assert not evidence and corrections == {"8723"}
